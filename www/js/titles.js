@@ -1,0 +1,71 @@
+// Limpieza de nombres de carpetas/archivos de los listados.
+
+const VIDEO_EXT = /\.(mkv|mp4|avi|mov|ts|m4v|wmv)$/i;
+
+export function cleanTitle(raw) {
+  let s = String(raw).trim();
+
+  const seasonMatch = s.match(/\[Temp\w*\s+(\d+)\]/i);
+  const season = seasonMatch ? Number(seasonMatch[1]) : null;
+
+  const yearsMatch = s.match(/\[(\d{4})(?:-(\d{4}))?\]/);
+  const year = yearsMatch ? Number(yearsMatch[1]) : null;
+  const years = yearsMatch ? (yearsMatch[2] ? `${yearsMatch[1]}-${yearsMatch[2]}` : yearsMatch[1]) : null;
+
+  s = s.replace(/\[[^\]]*\]?/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // prefijo de orden: "04.1 Titulo", "01. Titulo", "01.Titulo"
+  s = s.replace(/^\d+\.\d+\s+|^\d+\.\s*/, '');
+
+  // versión al final: " v3.13.1" / " v8"
+  let version = null;
+  const v = s.match(/\s+v(\d+(?:\.\d+)*)$/i);
+  if (v) {
+    version = v[1];
+    s = s.slice(0, v.index);
+  }
+
+  s = s.replace(/_\s/g, ': ').replace(/\s+/g, ' ').trim();
+  return { title: s, year, years, season, version };
+}
+
+export function parseEpisode(fileName) {
+  const name = String(fileName);
+  if (!VIDEO_EXT.test(name)) return { isVideo: false, season: null, episode: null };
+
+  let m = name.match(/\bS(\d{1,2})[.\s]?E(\d{1,4})(?!\d)/i);
+  if (m) return { isVideo: true, season: Number(m[1]), episode: Number(m[2]) };
+
+  m = name.match(/^(\d{1,2})x(\d{2,3})(?!\d)/i);
+  if (m) return { isVideo: true, season: Number(m[1]), episode: Number(m[2]) };
+
+  m = name.match(/-\s*(\d{3,4}(?:\.\d+)?)(?!\d)/);
+  if (m) return { isVideo: true, season: null, episode: Number(m[1]) };
+
+  return { isVideo: true, season: null, episode: null };
+}
+
+export function parseNsp(fileName) {
+  let name = String(fileName).replace(/\.(nsp|nsz|xci|xcz)$/i, '');
+
+  const idMatch = name.match(/\[([0-9A-Fa-f]{16})\]/);
+  const titleId = idMatch ? idMatch[1].toUpperCase() : null;
+
+  let version = null;
+  const bracketVersion = name.match(/\[(\d+\.\d+(?:\.\d+)*)\]/);
+  const upVersion = name.match(/Up\s+v(\d+(?:\.\d+)+)/i);
+  if (bracketVersion) version = bracketVersion[1];
+  else if (upVersion) version = upVersion[1];
+
+  let kind;
+  if (titleId) {
+    const tail = titleId.slice(-3);
+    kind = tail === '000' ? 'base' : tail === '800' ? 'update' : 'dlc';
+  } else if (/dlc/i.test(name)) kind = 'dlc';
+  else if (/\b(update|upd)\b/i.test(name)) kind = 'update';
+  else kind = 'base';
+
+  let base = name.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+  base = base.replace(/\s*\([^)]*\)\s*$/g, '').trim();
+  return { base, titleId, kind, version };
+}
