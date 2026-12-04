@@ -1,0 +1,8 @@
+{
+  "appId": "com.applisters.catalogo",
+  "appName": "Mi Catálogo",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}
