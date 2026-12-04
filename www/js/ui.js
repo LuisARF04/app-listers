@@ -133,10 +133,27 @@ export function itemView(it, backHref) {
   return `${bar({ title: it.title, back: backHref })}<main>
     <div class="hero"><div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}"><span class="init">${esc(g.initials)}</span>${icon(g.icon)}</div>
       <div><h2>${esc(it.title)}</h2><div class="facts">${facts}</div><p>${status}</p></div></div>
+    <p><button class="btn ghost" id="cover-change">Cambiar carátula</button></p>
     ${det}${seasons}</main>`;
 }
 
-export function settingsView({ theme, collections }) {
+export function coverSheet({ canSearch, candidates, message }) {
+  const list = candidates
+    ? (candidates.length
+      ? candidates.map((c, i) => `<button class="btn ghost" data-cand="${i}">${esc(c.title)}${c.year ? ` (${c.year})` : ''}</button>`).join('')
+      : '<p class="empty">No hay otras coincidencias.</p>')
+    : '';
+  return `<div class="sheet" id="cover-sheet" role="dialog" aria-label="Cambiar carátula"><div>
+    <strong>Cambiar carátula</strong>
+    ${message ? `<p class="lede">${esc(message)}</p>` : ''}
+    ${canSearch ? '<button class="btn ghost" id="cover-search">Buscar otra</button>' : ''}
+    ${list}
+    <label class="btn ghost" for="cover-file">Elegir de la galería</label>
+    <input id="cover-file" type="file" accept="image/*" hidden>
+    <button class="btn ghost" id="cover-close">Cerrar</button></div></div>`;
+}
+
+export function settingsView({ theme, collections, progress }) {
   const rows = COLLECTIONS.map((c) => {
     const m = collections[c.key]?.meta;
     const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -147,5 +164,6 @@ export function settingsView({ theme, collections }) {
       <button class="btn ghost" id="theme">Cambiar a ${theme === 'dark' ? 'claro' : 'oscuro'}</button></div>
     <div class="row"><div>Actualizar catálogo<small>Abre un listado .lst nuevo</small></div>
       ${loadButton()}</div>
+    <div class="row"><div>Carátulas<small id="cover-progress">${progress ? `${progress.done} de ${progress.total} revisadas` : 'Al día'}</small></div></div>
     ${rows}</main>`;
 }

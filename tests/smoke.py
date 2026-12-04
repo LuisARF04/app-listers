@@ -10,6 +10,16 @@ srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "-d", st
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
 errors, fails = [], []
+# Fetcher falso para las carátulas: siempre devuelve una imagen de 1x1 píxel.
+FAKE = """
+window.__cover = { intervalMs: 0, fetcher: async (url) => {
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+  const body = url.includes('jikan') ? { data: [{ images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
+    : url.includes('tvmaze') ? [{ show: { name: 'X', image: { original: 'https://img/x.png' } } }]
+    : { originalimage: { source: 'https://img/x.png' } };
+  return { ok: true, status: 200, json: async () => body, blob: async () => new Blob([png], { type: 'image/png' }) };
+} };
+"""
 
 def check(cond, msg):
     if not cond:
@@ -22,6 +32,7 @@ try:
         for theme in ("dark", "light"):
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                                       color_scheme=theme)
+            ctx.add_init_script(FAKE)
             page = ctx.new_page()
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -52,6 +63,23 @@ try:
             n = page.locator(".range").count()
             check(0 < n <= 40, f"Conan muestra rangos ({n})")
             page.screenshot(path=str(SHOTS / f"{theme}-conan.png"))
+            page.goto(f"http://localhost:{PORT}/index.html#/c/animes")
+            page.wait_for_selector(".poster.has-img", timeout=15000)
+            check(page.locator(".poster.has-img").count() >= 1, "aparece una carátula descargada")
+            page.screenshot(path=str(SHOTS / f"{theme}-animes-caratulas.png"))
+            if theme == "dark":
+                page.click("[data-card]:has-text('Detective Conan')")
+                page.click("#cover-change")
+                png = ROOT / "tests" / "shots" / "mia.png"
+                import base64
+                png.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+                page.set_input_files("#cover-file", str(png))
+                page.wait_for_selector("text=Carátula cambiada")
+                page.reload()
+                page.wait_for_timeout(1500)
+                src = page.evaluate("window.__ctx.store.getCover('animes:detective-conan:1996').then(c => c && c.source)")
+                check(src == "manual", f"la carátula elegida a mano persiste y no la pisa la cola ({src})")
+                png.unlink()
 
             page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
             page.wait_for_selector("[data-card]")

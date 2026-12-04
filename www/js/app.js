@@ -1,11 +1,25 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalog, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet } from './ui.js';
+import { COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet, coverSheet } from './ui.js';
 import { importLst } from './importer.js';
+import { createCoverQueue, searchCandidates, downloadImage, coverSourceFor } from './covers.js';
 
 const app = document.getElementById('app');
 const store = createStore(idbAdapter());
+const hooks = window.__cover ?? {}; // gancho solo para pruebas (fetcher falso)
+const fetcher = hooks.fetcher ?? ((u) => fetch(u));
+let paintTimer = null;
+const queue = createCoverQueue({
+  fetcher, store, intervalMs: hooks.intervalMs ?? 1100,
+  onProgress: (p) => {
+    ctx.progress = p;
+    const el = document.getElementById('cover-progress');
+    if (el) el.textContent = `${p.done} de ${p.total} revisadas`;
+    clearTimeout(paintTimer);
+    paintTimer = setTimeout(() => paintCovers(app), 300);
+  },
+});
 const ctx = { collections: {}, theme: 'dark', importFiles: null };
 window.__ctx = ctx;
 
@@ -37,10 +51,12 @@ async function boot() {
   }
   addEventListener('hashchange', route);
   route();
+  startCovers();
+  addEventListener('online', startCovers);
 }
 
 export async function paintCovers(root) {
-  for (const el of root.querySelectorAll('[data-cover]')) {
+  for (const el of root.querySelectorAll('[data-cover]:not(.has-img)')) {
     const c = await store.getCover(el.dataset.cover);
     if (c?.blob) {
       el.style.backgroundImage = `url(${URL.createObjectURL(c.blob)})`;
@@ -67,6 +83,7 @@ function route() {
     const it = allItems().find((i) => i.id === id);
     if (!it) return go('#/');
     app.innerHTML = itemView(it, `#/c/${it.collection}`);
+    app.querySelector('#cover-change').onclick = () => openCoverSheet(it);
     paintCovers(app);
   } else if (h.startsWith('#/ajustes')) {
     app.innerHTML = settingsView(ctx);
@@ -109,8 +126,53 @@ async function importFiles(files) {
   }
   ctx.collections = await store.loadAll();
   route();
+  startCovers();
 }
 ctx.importFiles = importFiles;
+
+function startCovers() {
+  if (hooks.fetcher || navigator.onLine) queue.enqueue(allItems());
+}
+
+async function setManualCover(item, blob) {
+  await store.setCover(item.id, { blob, source: 'manual' });
+  for (const el of document.querySelectorAll(`[data-cover="${CSS.escape(item.id)}"]`)) {
+    el.classList.remove('has-img');
+    el.style.backgroundImage = '';
+  }
+  await paintCovers(app);
+}
+
+function openCoverSheet(item, state = {}) {
+  document.getElementById('cover-sheet')?.remove();
+  const canSearch = !!coverSourceFor(item);
+  document.body.insertAdjacentHTML('beforeend', coverSheet({ canSearch, candidates: state.candidates, message: state.message }));
+  const sheet = document.getElementById('cover-sheet');
+  const close = () => sheet.remove();
+  sheet.querySelector('#cover-close').onclick = close;
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
+  sheet.querySelector('#cover-file').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    await setManualCover(item, f);
+    close();
+    toast('Carátula cambiada');
+  };
+  sheet.querySelector('#cover-search').onclick = async () => {
+    try { openCoverSheet(item, { candidates: await searchCandidates(item, fetcher) }); }
+    catch { openCoverSheet(item, { message: 'No se pudo buscar. Revisa tu conexión.' }); }
+  };
+  sheet.querySelectorAll('[data-cand]').forEach((b) => {
+    b.onclick = async () => {
+      const c = state.candidates[Number(b.dataset.cand)];
+      try {
+        await setManualCover(item, await downloadImage(c.url, fetcher));
+        close();
+        toast('Carátula cambiada');
+      } catch { openCoverSheet(item, { candidates: state.candidates, message: 'No se pudo descargar esa imagen.' }); }
+    };
+  });
+}
 
 const go = (h) => { location.hash = h; };
 
