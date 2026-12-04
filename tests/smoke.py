@@ -1,0 +1,79 @@
+"""Prueba de humo visual: arranca el servidor estático y recorre las pantallas en móvil."""
+import subprocess, sys, time, pathlib
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SHOTS = ROOT / "tests" / "shots"
+SHOTS.mkdir(parents=True, exist_ok=True)
+PORT = 8791
+srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "-d", str(ROOT / "www")],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(1)
+errors, fails = [], []
+
+def check(cond, msg):
+    if not cond:
+        fails.append(msg)
+        print("FALLA:", msg)
+
+try:
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for theme in ("dark", "light"):
+            ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
+                                      color_scheme=theme)
+            page = ctx.new_page()
+            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://localhost:{PORT}/index.html")
+            page.wait_for_selector("[data-tile]", timeout=30000)
+            if theme == "light":
+                page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
+                page.click("#theme")  # alterna a claro
+            else:
+                check(page.locator("[data-tile]").count() == 6, "Inicio muestra 6 mosaicos")
+            page.goto(f"http://localhost:{PORT}/index.html#/")
+            page.screenshot(path=str(SHOTS / f"{theme}-inicio.png"))
+
+            page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
+            page.wait_for_selector("[data-card]")
+            check(page.locator("[data-card]", has_text="Iron-Man").count() >= 1, "Marvel muestra Iron-Man")
+            page.screenshot(path=str(SHOTS / f"{theme}-marvel.png"))
+            page.fill("#q", "loki")
+            page.wait_for_timeout(200)
+            check(page.locator("[data-card]").count() >= 1, "buscar loki deja resultados")
+            check(page.locator("[data-card]", has_text="Iron-Man").count() == 0, "buscar loki quita Iron-Man")
+            page.screenshot(path=str(SHOTS / f"{theme}-busqueda.png"))
+
+            page.goto(f"http://localhost:{PORT}/index.html#/c/animes")
+            page.wait_for_selector("[data-card]")
+            page.click("[data-card]:has-text('Detective Conan')")
+            page.wait_for_selector("[data-season]")
+            n = page.locator(".range").count()
+            check(0 < n <= 40, f"Conan muestra rangos ({n})")
+            page.screenshot(path=str(SHOTS / f"{theme}-conan.png"))
+
+            page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
+            page.wait_for_selector("[data-card]")
+            page.fill("#q", "x-men'97")
+            page.click("[data-card]:has-text(\"X-Men'97\")")
+            page.wait_for_selector("[data-season]")
+            check(page.locator("text=sin descargar").count() >= 1, "X-Men'97 muestra sin descargar")
+            page.screenshot(path=str(SHOTS / f"{theme}-xmen97.png"))
+
+            page.goto(f"http://localhost:{PORT}/index.html#/c/juegos")
+            page.wait_for_selector("[data-card]")
+            page.click("[data-card]:has-text('Balatro')")
+            page.wait_for_selector(".kv")
+            check(page.locator("text=1.0.8").count() >= 1, "Balatro muestra versión 1.0.8")
+            page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
+            page.wait_for_selector("#theme")
+            page.screenshot(path=str(SHOTS / f"{theme}-ajustes.png"))
+            ctx.close()
+        browser.close()
+finally:
+    srv.terminate()
+
+check(not errors, f"errores de consola: {errors}")
+print("OK" if not fails else f"{len(fails)} fallas")
+sys.exit(1 if fails else 0)

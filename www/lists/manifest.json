@@ -1,0 +1,8 @@
+{
+  "animes": "lists/animes.lst",
+  "marvel": "lists/marvel.lst",
+  "dc": "lists/dc.lst",
+  "novelas": "lists/novelas.lst",
+  "juegos": "lists/juegos.lst",
+  "programas": "lists/programas.lst"
+}

@@ -1,0 +1,141 @@
+// Vistas: devuelven HTML (texto). Todo texto de los listados pasa por esc().
+import { generatedCover } from './cover-art.js';
+
+export const COLLECTIONS = [
+  { key: 'animes', name: 'Animes', hue: 18, icon: 'tv' },
+  { key: 'marvel', name: 'Marvel', hue: 355, icon: 'film' },
+  { key: 'dc', name: 'DC', hue: 215, icon: 'film' },
+  { key: 'novelas', name: 'Novelas', hue: 320, icon: 'tv' },
+  { key: 'juegos', name: 'Juegos NS', hue: 150, icon: 'gamepad' },
+  { key: 'programas', name: 'Programas PC', hue: 265, icon: 'window' },
+];
+
+export const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const ICONS = {
+  tv: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  gamepad: '<rect x="2.5" y="7" width="19" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4M16 11h.01M18 14h.01"/>',
+  window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01"/>',
+  wrench: '<path d="M14.5 6.5a4 4 0 0 0 4.9 4.9L20 12l-8 8a2.1 2.1 0 0 1-3-3l8-8z"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
+};
+export const icon = (n) => `<span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg></span>`;
+
+export function fmtBytes(b) {
+  const gb = b / 1024 ** 3;
+  if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
+  if (gb >= 1) return `${gb.toFixed(gb >= 100 ? 0 : 1)} GB`;
+  return `${Math.max(1, Math.round(b / 1024 ** 2))} MB`;
+}
+const fmtN = (n) => n.toLocaleString('es');
+const plural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : many}`;
+
+export function bar({ title, back, settings }) {
+  return `<header class="bar">
+    ${back ? `<a class="icon-btn" href="${esc(back)}" aria-label="Volver">${icon('back')}</a>` : ''}
+    <h1>${esc(title)}</h1>
+    ${settings ? `<a class="icon-btn" href="#/ajustes" aria-label="Ajustes">${icon('gear')}</a>` : ''}
+  </header>`;
+}
+
+export function homeView(collections) {
+  const tiles = COLLECTIONS.map((c) => {
+    const col = collections[c.key];
+    const items = col?.items ?? [];
+    const files = items.reduce((s, i) => s + i.files, 0);
+    const bytes = items.reduce((s, i) => s + i.bytes, 0);
+    return `<a class="tile" data-tile href="#/c/${c.key}" style="--h:${c.hue}">
+      <span class="ghost">${icon(c.icon)}</span>
+      <h2>${esc(c.name)}</h2>
+      <p>${plural(items.length, 'título', 'títulos')}<br>${plural(files, 'archivo', 'archivos')} · ${fmtBytes(bytes)}</p>
+    </a>`;
+  }).join('');
+  return `${bar({ title: 'Mi Catálogo', settings: true })}<main><p class="lede">Lo que hay en tus discos.</p><div class="tiles">${tiles}</div></main>`;
+}
+
+function subline(it) {
+  const bits = [];
+  if (it.year) bits.push(it.year);
+  if (it.kind === 'series' && it.seasons.length > 1) bits.push(plural(it.seasons.length, 'temporada', 'temporadas'));
+  else if (it.kind === 'series') bits.push(plural(it.seasons.reduce((s, x) => s + x.episodes, 0), 'episodio', 'episodios'));
+  if (it.version) bits.push(`v${it.version}`);
+  bits.push(fmtBytes(it.bytes));
+  return bits.join(' · ');
+}
+
+export function posterHtml(it) {
+  const g = generatedCover(it.title, it.kind);
+  const badge = it.status === 'empty' ? '<span class="badge">sin descargar</span>'
+    : it.status === 'partial' ? '<span class="badge soft">incompleto</span>' : '';
+  return `<div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">
+    <span class="init">${esc(g.initials)}</span>${icon(g.icon)}${badge}</div>`;
+}
+
+export function cardHtml(it) {
+  return `<a class="card" href="#/i/${encodeURIComponent(it.id)}" data-card>
+    ${posterHtml(it)}<h3>${esc(it.title)}</h3><div class="sub">${esc(subline(it))}</div></a>`;
+}
+
+export function gridHtml(items) {
+  if (!items.length) return '<p class="empty">No hay resultados. Prueba con otra palabra.</p>';
+  const groups = new Map();
+  for (const it of items) {
+    const g = it.group ?? '';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(it);
+  }
+  return [...groups].map(([g, list]) =>
+    `${g ? `<h2 class="group-title">${esc(g)}<span class="count">${list.length}</span></h2>` : ''}
+     <div class="grid">${list.map(cardHtml).join('')}</div>`).join('');
+}
+
+export function collectionView(def, items, query = '') {
+  return `${bar({ title: def.name, back: '#/' })}<main>
+    <div class="search"><input id="q" type="search" inputmode="search" enterkeyhint="search" autocomplete="off"
+      placeholder="Buscar en ${esc(def.name)}" value="${esc(query)}" aria-label="Buscar en ${esc(def.name)}"></div>
+    <div id="results">${gridHtml(items)}</div></main>`;
+}
+
+function seasonHtml(s) {
+  return `<section class="season" data-season>
+    <h3>${esc(s.label.replace(/_\s/g, ': ').replace(/\s*\[HD\]$/, ''))}</h3>
+    <div class="meta"><span>${plural(s.episodes, 'episodio', 'episodios')}</span><span>${fmtBytes(s.bytes)}</span>
+      ${s.emptyFiles ? `<span class="pill warn">${fmtN(s.emptyFiles)} sin descargar</span>` : ''}
+      ${s.emptyFiles === 0 && s.episodes ? '<span class="pill">completa</span>' : ''}</div>
+    ${s.ranges.length ? `<div class="ranges" aria-label="Episodios">${s.ranges.map((r) => `<span class="range">${esc(r)}</span>`).join('')}</div>` : ''}
+  </section>`;
+}
+
+export function itemView(it, backHref) {
+  const g = generatedCover(it.title, it.kind);
+  const facts = [it.years ?? it.year, it.group, it.version && `v${it.version}`, plural(it.files, 'archivo', 'archivos'), fmtBytes(it.bytes)]
+    .filter(Boolean).map((f) => `<span>${esc(f)}</span>`).join('');
+  const status = it.status === 'empty' ? '<span class="pill warn">sin descargar</span>'
+    : it.status === 'partial' ? `<span class="pill warn">${fmtN(it.emptyFiles)} sin descargar</span>` : '';
+  const det = it.details
+    ? `<div class="kv"><div><b>${it.details.base}</b><span>base</span></div><div><b>${it.details.updates}</b><span>actualizaciones</span></div><div><b>${it.details.dlc}</b><span>DLC</span></div></div>
+       ${it.details.latestVersion ? `<p class="lede">Última versión: v${esc(it.details.latestVersion)}</p>` : ''}` : '';
+  const seasons = it.seasons.map(seasonHtml).join('');
+  return `${bar({ title: it.title, back: backHref })}<main>
+    <div class="hero"><div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}"><span class="init">${esc(g.initials)}</span>${icon(g.icon)}</div>
+      <div><h2>${esc(it.title)}</h2><div class="facts">${facts}</div><p>${status}</p></div></div>
+    ${det}${seasons}</main>`;
+}
+
+export function settingsView({ theme, collections }) {
+  const rows = COLLECTIONS.map((c) => {
+    const m = collections[c.key]?.meta;
+    const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    return `<div class="row"><div>${esc(c.name)}<small>${m ? `${esc(m.fileName)} · cargado el ${esc(when)}` : 'Sin listado'}</small></div></div>`;
+  }).join('');
+  return `${bar({ title: 'Ajustes', back: '#/' })}<main>
+    <div class="row"><div>Tema<small>${theme === 'dark' ? 'Oscuro' : 'Claro'}</small></div>
+      <button class="btn ghost" id="theme">Cambiar a ${theme === 'dark' ? 'claro' : 'oscuro'}</button></div>
+    <div class="row"><div>Actualizar catálogo<small>Abre un listado .lst nuevo</small></div>
+      <label class="btn" for="file">Cargar .lst</label>
+      <input id="file" type="file" accept=".lst,.txt,text/plain" multiple hidden></div>
+    ${rows}</main>`;
+}
