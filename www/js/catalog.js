@@ -197,7 +197,8 @@ export function buildCatalog(root, collection) {
     }
   } else if (collection === 'programas') {
     for (const [name, dir] of root.dirs) {
-      items.push(baseItem(collection, 'program', name, dir, { version: cleanTitle(name).version }));
+      const c = cleanTitle(name);
+      items.push(baseItem(collection, 'program', name, dir, { version: c.version, id: itemId(collection, c.title, c.version) }));
     }
   }
 

@@ -144,3 +144,11 @@ test('itemId is stable and slugged', () => {
   assert.equal(itemId('animes', 'Black Clover', null), 'animes:black-clover:');
   assert.equal(itemId('marvel', 'Iron-Man', 2008), 'marvel:iron-man:2008');
 });
+
+test('programas: two versions of the same program get distinct stable ids', () => {
+  const { items } = build('programas');
+  const eset = items.filter((i) => i.title === 'ESET NOD32');
+  assert.equal(eset.length, 2);
+  assert.ok(eset.every((i) => !i.id.includes('~')), eset.map((i) => i.id).join());
+  assert.notEqual(eset[0].id, eset[1].id);
+});
