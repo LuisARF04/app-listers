@@ -3,7 +3,11 @@ name: Build APK
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -17,18 +21,39 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Version from tag (or package.json)
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V=$(node -p "require('./package.json').version"); fi
+          IFS=. read -r MA MI PA <<< "$V"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$((MA*10000 + MI*100 + PA))" >> "$GITHUB_ENV"
       - name: Install dependencies
         run: npm install
       - name: Run tests
         run: npm test
       - name: Add Android platform
         run: npx cap add android
+      - name: Set version
+        run: |
+          sed -i "s/versionCode 1/versionCode $VERSION_CODE/; s/versionName \"1.0\"/versionName \"$VERSION\"/" android/app/build.gradle
+          grep -n "versionCode\|versionName" android/app/build.gradle
+      - name: Use the fixed signing key (so updates install over older versions)
+        run: |
+          mkdir -p ~/.android
+          cp release/lister-debug.keystore ~/.android/debug.keystore
       - name: Sync web assets
         run: npx cap sync android
-      - name: Build debug APK
+      - name: Build APK
         working-directory: android
         run: ./gradlew assembleDebug
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Lister.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: app-listers-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Lister
+          path: Lister.apk
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Lister.apk --title "Lister $VERSION" --notes "Lister $VERSION"

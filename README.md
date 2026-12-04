@@ -1,4 +1,4 @@
-# Mi Catálogo (app-listers)
+# Lister (app-listers)
 
 Catálogo personal para el teléfono, hecho a partir de listados `.lst` (Animes, Marvel, DC, Novelas, Juegos NS, Programas PC).
 
