@@ -153,17 +153,52 @@ export function coverSheet({ canSearch, candidates, message }) {
     <button class="btn ghost" id="cover-close">Cerrar</button></div></div>`;
 }
 
-export function settingsView({ theme, collections, progress }) {
+export function settingsView({ theme, collections, progress, coverCounts, version }) {
   const rows = COLLECTIONS.map((c) => {
     const m = collections[c.key]?.meta;
     const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
     return `<div class="row"><div>${esc(c.name)}<small>${m ? `${esc(m.fileName)} · cargado el ${esc(when)}` : 'Sin listado'}</small></div></div>`;
   }).join('');
+  const covers = coverCounts
+    ? `${fmtN(coverCounts.con)} de ${fmtN(coverCounts.total)} con carátula${progress && progress.done < progress.total ? ' · buscando…' : ''}`
+    : 'Calculando…';
   return `${bar({ title: 'Ajustes', back: '#/' })}<main>
     <div class="row"><div>Tema<small>${theme === 'dark' ? 'Oscuro' : 'Claro'}</small></div>
       <button class="btn ghost" id="theme">Cambiar a ${theme === 'dark' ? 'claro' : 'oscuro'}</button></div>
     <div class="row"><div>Actualizar catálogo<small>Abre un listado .lst nuevo</small></div>
       ${loadButton()}</div>
-    <div class="row"><div>Carátulas<small id="cover-progress">${progress ? `${progress.done} de ${progress.total} revisadas` : 'Al día'}</small></div></div>
+    <div class="row"><div>Carátulas<small id="cover-progress">${covers}</small></div>
+      <a class="btn ghost" href="#/ajustes/caratulas" id="covers-link">Ver cuáles</a></div>
+    <div class="row"><div>Actualizar la app<small id="version-line">${version ? `Versión instalada: ${esc(version)}` : 'Versión de navegador'}</small>
+      <small id="update-result"></small></div>
+      <button class="btn ghost" id="update-check">Buscar actualización</button></div>
     ${rows}</main>`;
+}
+
+export function updateResultHtml(res) {
+  if (res.error === 'sin-conexion') return 'Sin conexión. Inténtalo con internet.';
+  if (res.error) return 'No se pudo leer la última versión. Inténtalo más tarde.';
+  if (!res.available) return `Ya tienes la última versión (${esc(res.version)}).`;
+  return `Hay una versión nueva: ${esc(res.version)}<br><button class="btn" id="update-install" style="margin-top:8px">Descargar e instalar</button>`;
+}
+
+export const COVER_LABELS = {
+  descargada: 'con carátula', manual: 'elegida por ti', sin: 'no encontrada', pendiente: 'pendiente', generada: 'generada',
+};
+
+export function coversView({ rows, filter }) {
+  const isCon = (r) => r.state === 'descargada' || r.state === 'manual';
+  const con = rows.filter(isCon).length;
+  const tabs = [['', 'Todos', rows.length], ['con', 'Con carátula', con], ['sin', 'Sin carátula', rows.length - con]];
+  const shown = rows.filter((r) => (filter === 'con' ? isCon(r) : filter === 'sin' ? !isCon(r) : true));
+  const list = shown.length
+    ? shown.map((r) => `<a class="crow" href="#/i/${encodeURIComponent(r.item.id)}" data-crow>
+        <div class="poster" data-cover="${esc(r.item.id)}" style="--h:${generatedCover(r.item.title, r.item.kind).hue}"><span class="init">${esc(generatedCover(r.item.title, r.item.kind).initials)}</span></div>
+        <div class="ctext"><b>${esc(r.item.title)}</b><small>${esc(r.collectionName)}</small></div>
+        <span class="pill${isCon(r) ? '' : ' warn'}">${COVER_LABELS[r.state]}</span></a>`).join('')
+    : '<p class="empty">Nada en esta lista.</p>';
+  return `${bar({ title: 'Carátulas', back: '#/ajustes' })}<main>
+    <nav class="tabs" aria-label="Filtrar">${tabs.map(([f, label, n]) =>
+      `<a class="tab${filter === f ? ' on' : ''}" href="#/ajustes/caratulas${f ? `/${f}` : ''}" data-tab="${f}">${label} <span class="count">${fmtN(n)}</span></a>`).join('')}</nav>
+    ${list}</main>`;
 }

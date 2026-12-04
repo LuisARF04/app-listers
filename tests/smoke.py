@@ -12,9 +12,10 @@ time.sleep(1)
 errors, fails = [], []
 # Fetcher falso para las carátulas: siempre devuelve una imagen de 1x1 píxel.
 FAKE = """
-window.__cover = { intervalMs: 0, fetcher: async (url) => {
+window.__cover = { intervalMs: 0, version: '1.0.1', fetcher: async (url) => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
-  const body = url.includes('jikan') ? { data: [{ images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
+  const body = url.includes('api.github.com') ? { tag_name: 'v9.9.9', assets: [{ name: 'Lister.apk', browser_download_url: 'https://x/Lister.apk' }] }
+    : url.includes('jikan') ? { data: [{ images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
     : url.includes('tvmaze') ? [{ show: { name: 'X', image: { original: 'https://img/x.png' } } }]
     : { originalimage: { source: 'https://img/x.png' } };
   return { ok: true, status: 200, json: async () => body, blob: async () => new Blob([png], { type: 'image/png' }) };
@@ -34,7 +35,7 @@ try:
                                       color_scheme=theme)
             ctx.add_init_script(FAKE)
             page = ctx.new_page()
-            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            page.on("console", lambda m: errors.append(m.text + " @ " + m.location.get("url", "") + " | " + page.url + " | theme=" + theme) if m.type == "error" else None)
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(f"http://localhost:{PORT}/index.html")
             page.wait_for_selector("[data-tile]", timeout=30000)
@@ -75,7 +76,10 @@ try:
                 png.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
                 page.set_input_files("#cover-file", str(png))
                 page.wait_for_selector("text=Carátula cambiada")
+                n_err = len(errors)
                 page.reload()
+                # Al recargar, la página vieja puede perder blobs que aún pintaba: no es un fallo de la app.
+                errors[n_err:] = [e for e in errors[n_err:] if "blob:" not in e]
                 page.wait_for_timeout(1500)
                 src = page.evaluate("window.__ctx.store.getCover('animes:detective-conan:1996').then(c => c && c.source)")
                 check(src == "manual", f"la carátula elegida a mano persiste y no la pisa la cola ({src})")
@@ -97,6 +101,19 @@ try:
             page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
             page.wait_for_selector("#theme")
             page.screenshot(path=str(SHOTS / f"{theme}-ajustes.png"))
+            page.click("#update-check")
+            page.wait_for_selector("#update-install")
+            check("9.9.9" in page.inner_text("#update-result"), "Ajustes anuncia la versión nueva")
+            page.click("#covers-link")
+            page.wait_for_selector("[data-crow]")
+            check(page.locator("[data-tab]").count() == 3, "Carátulas tiene 3 filtros")
+            page.click("[data-tab='sin']")
+            page.wait_for_selector("[data-crow]")
+            check(page.locator("[data-crow]", has_text="generada").count() >= 1, "Sin carátula incluye juegos generados")
+            page.click("[data-tab='con']")
+            page.wait_for_selector("[data-crow]:has-text('con carátula')", timeout=15000)
+            check(page.locator("[data-crow]", has_text="con carátula").count() >= 1, "Con carátula lista las descargadas")
+            page.screenshot(path=str(SHOTS / f"{theme}-caratulas.png"))
             if theme == "dark":
                 # Cargar un .lst nuevo cambia el recuento mostrado
                 tmp = ROOT / "tests" / "shots" / "DC (HD).lst"

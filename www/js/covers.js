@@ -130,3 +130,11 @@ export function createCoverQueue({ fetcher, store, intervalMs = 1100, retryMs = 
     },
   };
 }
+
+// Estado de la carátula de un título, para la pantalla de Ajustes.
+export function coverState(item, cover) {
+  if (!coverSourceFor(item)) return 'generada';
+  if (!cover) return 'pendiente';
+  if (cover.source === 'none') return 'sin';
+  return cover.source === 'manual' ? 'manual' : 'descargada';
+}

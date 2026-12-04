@@ -82,6 +82,18 @@ main { padding: 16px 14px 40px; max-width: 980px; margin: 0 auto; }
 .kv b { display: block; font: 700 1.6rem/1.1 var(--serif); }
 .kv span { color: var(--muted); font-size: .82rem; }
 
+/* Carátulas en Ajustes */
+.tabs { display: flex; gap: 8px; margin: 0 0 12px; overflow-x: auto; }
+.tab { white-space: nowrap; padding: 9px 14px; border-radius: 999px; background: var(--panel-2); min-height: 44px; display: inline-flex; align-items: center; }
+.tab.on { background: var(--lamp); color: var(--lamp-ink); font-weight: 600; }
+.tab.on .count { color: inherit; }
+.crow { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); min-height: 64px; }
+.crow .poster { width: 40px; flex: none; border-radius: 6px; }
+.crow .poster .init { font-size: 1.1rem; }
+.ctext { flex: 1; min-width: 0; }
+.ctext b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.ctext small { color: var(--muted); }
+
 /* Ajustes */
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); min-height: 56px; }
 .row small { display: block; color: var(--muted); }

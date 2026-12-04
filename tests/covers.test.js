@@ -131,3 +131,13 @@ test('onProgress reports done/total and games are not queued', async () => {
   await q.idle();
   assert.deepEqual(seen.at(-1), { done: 1, total: 1 });
 });
+
+import { coverState } from '../www/js/covers.js';
+test('coverState tells downloaded, manual, searched-without-luck, pending and generated apart', () => {
+  const series = it('animes', 'series', 'A');
+  assert.equal(coverState(series, { blob: 'B', source: 'jikan' }), 'descargada');
+  assert.equal(coverState(series, { blob: 'B', source: 'manual' }), 'manual');
+  assert.equal(coverState(series, { blob: null, source: 'none' }), 'sin');
+  assert.equal(coverState(series, null), 'pendiente');
+  assert.equal(coverState(it('juegos', 'game', 'G'), null), 'generada');
+});

@@ -1,9 +1,10 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalog, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet, coverSheet } from './ui.js';
+import { COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet, coverSheet, coversView, updateResultHtml } from './ui.js';
 import { importLst } from './importer.js';
-import { createCoverQueue, searchCandidates, downloadImage, coverSourceFor } from './covers.js';
+import { createCoverQueue, searchCandidates, downloadImage, coverSourceFor, coverState } from './covers.js';
+import { checkForUpdate } from './update.js';
 
 const app = document.getElementById('app');
 const store = createStore(idbAdapter());
@@ -41,6 +42,7 @@ async function firstRun() {
 }
 
 async function boot() {
+  ctx.version = await currentVersion();
   ctx.theme = await store.getTheme();
   document.documentElement.dataset.theme = ctx.theme;
   ctx.collections = await store.loadAll();
@@ -55,13 +57,15 @@ async function boot() {
   addEventListener('online', startCovers);
 }
 
+const coverUrls = new Map(); // id -> URL: una sola por carátula (se olvida al cambiarla a mano)
 export async function paintCovers(root) {
   for (const el of root.querySelectorAll('[data-cover]:not(.has-img)')) {
-    const c = await store.getCover(el.dataset.cover);
-    if (c?.blob) {
-      el.style.backgroundImage = `url(${URL.createObjectURL(c.blob)})`;
-      el.classList.add('has-img');
-    }
+    const id = el.dataset.cover;
+    const c = await store.getCover(id);
+    if (!c?.blob || !el.isConnected) continue;
+    if (!coverUrls.has(id)) coverUrls.set(id, URL.createObjectURL(c.blob));
+    el.style.backgroundImage = `url(${coverUrls.get(id)})`;
+    el.classList.add('has-img');
   }
 }
 
@@ -85,14 +89,30 @@ function route() {
     app.innerHTML = itemView(it, `#/c/${it.collection}`);
     app.querySelector('#cover-change').onclick = () => openCoverSheet(it);
     paintCovers(app);
+  } else if (h.startsWith('#/ajustes/caratulas')) {
+    const filter = h.split('/')[3] ?? '';
+    app.innerHTML = '<main><p class="empty">Revisando carátulas…</p></main>';
+    coverRows().then((rows) => {
+      if (!location.hash.startsWith('#/ajustes/caratulas')) return;
+      app.innerHTML = coversView({ rows, filter });
+      paintCovers(app);
+    });
+    return;
   } else if (h.startsWith('#/ajustes')) {
-    app.innerHTML = settingsView(ctx);
+    app.innerHTML = settingsView({ ...ctx, version: ctx.version });
+    coverRows().then((rows) => {
+      const el = document.getElementById('cover-progress');
+      if (!el) return;
+      ctx.coverCounts = { con: rows.filter((r) => r.state === 'descargada' || r.state === 'manual').length, total: rows.length };
+      el.textContent = `${ctx.coverCounts.con} de ${ctx.coverCounts.total} con carátula`;
+    });
     app.querySelector('#theme').onclick = async () => {
       ctx.theme = ctx.theme === 'dark' ? 'light' : 'dark';
       document.documentElement.dataset.theme = ctx.theme;
       await store.setTheme(ctx.theme);
       route();
     };
+    app.querySelector('#update-check').onclick = runUpdateCheck;
   } else {
     app.innerHTML = homeView(ctx.collections);
   }
@@ -130,12 +150,42 @@ async function importFiles(files) {
 }
 ctx.importFiles = importFiles;
 
+const collectionName = Object.fromEntries(COLLECTIONS.map((c) => [c.key, c.name]));
+async function coverRows() {
+  const rows = [];
+  for (const it of allItems()) {
+    rows.push({ item: it, collectionName: collectionName[it.collection], state: coverState(it, await store.getCover(it.id)) });
+  }
+  return rows;
+}
+
+async function currentVersion() {
+  if (hooks.version) return hooks.version;
+  try { return (await window.Capacitor?.Plugins?.App?.getInfo?.())?.version ?? null; } catch { return null; }
+}
+
+async function runUpdateCheck() {
+  const out = document.getElementById('update-result');
+  out.textContent = 'Buscando…';
+  const res = await checkForUpdate(ctx.version, fetcher);
+  out.innerHTML = updateResultHtml(res);
+  const btn = document.getElementById('update-install');
+  if (btn) btn.onclick = () => openExternal(res.url);
+}
+
+function openExternal(url) {
+  const browser = window.Capacitor?.Plugins?.Browser;
+  if (browser?.open) browser.open({ url });
+  else window.open(url, '_blank');
+}
+
 function startCovers() {
   if (hooks.fetcher || navigator.onLine) queue.enqueue(allItems());
 }
 
 async function setManualCover(item, blob) {
   await store.setCover(item.id, { blob, source: 'manual' });
+  coverUrls.delete(item.id);
   for (const el of document.querySelectorAll(`[data-cover="${CSS.escape(item.id)}"]`)) {
     el.classList.remove('has-img');
     el.style.backgroundImage = '';
