@@ -69,6 +69,24 @@ try:
             page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
             page.wait_for_selector("#theme")
             page.screenshot(path=str(SHOTS / f"{theme}-ajustes.png"))
+            if theme == "dark":
+                # Cargar un .lst nuevo cambia el recuento mostrado
+                tmp = ROOT / "tests" / "shots" / "DC (HD).lst"
+                tmp.write_bytes((ROOT / "tests" / "fixtures" / "novelas.lst").read_bytes())
+                page.goto(f"http://localhost:{PORT}/index.html#/")
+                page.wait_for_selector("[data-tile]")
+                before = page.locator("[data-tile]").nth(2).inner_text()
+                page.set_input_files("#file", str(tmp))
+                page.wait_for_selector(".toast")
+                after = page.locator("[data-tile]").nth(2).inner_text()
+                check(before != after, "cargar un .lst cambia el recuento de DC")
+                page.screenshot(path=str(SHOTS / "dark-importado.png"))
+                tmp.unlink()
+                bad = ROOT / "tests" / "shots" / "raro.lst"
+                bad.write_text("hola")
+                page.set_input_files("#file", str(bad))
+                page.wait_for_selector("text=no parece un listado")
+                bad.unlink()
             ctx.close()
         browser.close()
 finally:

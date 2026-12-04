@@ -1,7 +1,8 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalog, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml } from './ui.js';
+import { COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet } from './ui.js';
+import { importLst } from './importer.js';
 
 const app = document.getElementById('app');
 const store = createStore(idbAdapter());
@@ -75,12 +76,42 @@ function route() {
       await store.setTheme(ctx.theme);
       route();
     };
-    app.querySelector('#file').onchange = (e) => ctx.importFiles?.(e.target.files);
   } else {
     app.innerHTML = homeView(ctx.collections);
   }
+  const file = app.querySelector('#file');
+  if (file) file.onchange = async (e) => { const fl = [...e.target.files]; e.target.value = ''; await importFiles(fl); };
   scrollTo(0, 0);
 }
+function chooseCollection() {
+  return new Promise((resolve) => {
+    document.body.insertAdjacentHTML('beforeend', chooserSheet());
+    const sheet = document.getElementById('chooser');
+    sheet.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pick]');
+      if (!b && e.target !== sheet) return;
+      sheet.remove();
+      resolve(b?.dataset.pick || null);
+    });
+  });
+}
+
+async function importFiles(files) {
+  const names = Object.fromEntries(COLLECTIONS.map((c) => [c.key, c.name]));
+  for (const f of files) {
+    try {
+      const r = await importLst({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }, store, chooseCollection);
+      if (r.ok) toast(`${names[r.collection]} actualizado: ${r.items} títulos`);
+      else if (r.reason === 'no-es-listado') toast(`"${f.name}" no parece un listado .lst`);
+    } catch (e) {
+      toast(`No se pudo cargar "${f.name}": ${e.message}`);
+    }
+  }
+  ctx.collections = await store.loadAll();
+  route();
+}
+ctx.importFiles = importFiles;
+
 const go = (h) => { location.hash = h; };
 
 ctx.store = store; ctx.route = route; ctx.toast = toast;

@@ -41,6 +41,16 @@ export function bar({ title, back, settings }) {
   </header>`;
 }
 
+export const loadButton = (cls = 'btn') => `<label class="${cls}" for="file">Cargar .lst</label>
+  <input id="file" type="file" accept=".lst,.txt,text/plain" multiple hidden>`;
+
+export function chooserSheet() {
+  return `<div class="sheet" id="chooser" role="dialog" aria-label="¿A qué colección pertenece?"><div>
+    <strong>¿A qué colección pertenece este listado?</strong>
+    ${COLLECTIONS.map((c) => `<button class="btn ghost" data-pick="${c.key}">${esc(c.name)}</button>`).join('')}
+    <button class="btn ghost" data-pick="">Cancelar</button></div></div>`;
+}
+
 export function homeView(collections) {
   const tiles = COLLECTIONS.map((c) => {
     const col = collections[c.key];
@@ -53,7 +63,8 @@ export function homeView(collections) {
       <p>${plural(items.length, 'título', 'títulos')}<br>${plural(files, 'archivo', 'archivos')} · ${fmtBytes(bytes)}</p>
     </a>`;
   }).join('');
-  return `${bar({ title: 'Mi Catálogo', settings: true })}<main><p class="lede">Lo que hay en tus discos.</p><div class="tiles">${tiles}</div></main>`;
+  return `${bar({ title: 'Mi Catálogo', settings: true })}<main><p class="lede">Lo que hay en tus discos.</p><div class="tiles">${tiles}</div>
+    <p style="margin-top:20px">${loadButton()}</p></main>`;
 }
 
 function subline(it) {
@@ -135,7 +146,6 @@ export function settingsView({ theme, collections }) {
     <div class="row"><div>Tema<small>${theme === 'dark' ? 'Oscuro' : 'Claro'}</small></div>
       <button class="btn ghost" id="theme">Cambiar a ${theme === 'dark' ? 'claro' : 'oscuro'}</button></div>
     <div class="row"><div>Actualizar catálogo<small>Abre un listado .lst nuevo</small></div>
-      <label class="btn" for="file">Cargar .lst</label>
-      <input id="file" type="file" accept=".lst,.txt,text/plain" multiple hidden></div>
+      ${loadButton()}</div>
     ${rows}</main>`;
 }
