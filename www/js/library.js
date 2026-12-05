@@ -77,6 +77,23 @@ export function searchAll(collections, query) {
   return searchItems(Object.values(collections).flatMap((c) => c.items ?? []), query);
 }
 
+// Un nivel de carpetas: las subcarpetas que cuelgan de «prefix» y los títulos que están justo ahí.
+export function folderLevel(items, prefix) {
+  const map = new Map();
+  const loose = [];
+  for (const it of items) {
+    const p = it.path ?? (it.group ? [it.group] : []);
+    if (p.length < prefix.length || prefix.some((x, i) => p[i] !== x)) continue;
+    if (p.length === prefix.length) { loose.push(it); continue; }
+    const name = p[prefix.length];
+    if (!map.has(name)) map.set(name, { name, items: [], bytes: 0 });
+    const f = map.get(name);
+    f.items.push(it);
+    f.bytes += it.bytes;
+  }
+  return { folders: [...map.values()], loose };
+}
+
 // Subcarpetas de una colección (p. ej. MCU, X-Men…), en el orden del listado.
 export function foldersOf(items) {
   const map = new Map();

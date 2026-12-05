@@ -20,6 +20,7 @@ window.__cover = { intervalMs: 0, version: '1.0.1', fetcher: async function (url
     : url.includes('anilist') ? { data: { Page: { media: [{ title: { english: JSON.parse(arguments[1].body).variables.s }, startDate: { year: 2000 }, coverImage: { large: 'https://img/x.png' } }] } } }
     : url.includes('kitsu') ? { data: [{ attributes: { canonicalTitle: T, posterImage: { large: 'https://img/x.png' } } }] }
     : url.includes('itunes') ? { results: [{ collectionName: T, trackName: T, artworkUrl100: 'https://img/100x100bb.jpg' }] }
+    : url.includes('media-imdb') ? { d: [{ l: decodeURIComponent(url.split('/x/')[1]).replace(/\.json$/, '').replace(/ \d{4}$/, ''), y: 2017, qid: 'movie', i: { imageUrl: 'https://img/x._V1_.jpg' } }] }
     : url.includes('jikan') ? { data: [{ title: T, images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
     : url.includes('tvmaze') && url.includes('singlesearch') ? { name: T, summary: '<p>Plot of the show.</p>', genres: ['Drama'], status: 'Ended', network: { name: 'The CW' },
         _embedded: { seasons: [{ number: 1, image: { original: 'https://img/x.png' } }], episodes: Array.from({ length: 23 }, (_, i) => ({ season: 1, number: i + 1 })) } }
@@ -51,7 +52,7 @@ try:
                 page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
                 page.click("[data-theme-opt=light]")
             else:
-                check(page.locator("[data-tile]").count() == 6, "Inicio muestra 6 mosaicos")
+                check(page.locator("[data-tile]").count() == 8, "Inicio muestra 8 colecciones")
             page.goto(f"http://localhost:{PORT}/index.html#/")
             page.screenshot(path=str(SHOTS / f"{theme}-inicio.png"))
 
@@ -59,6 +60,40 @@ try:
             page.wait_for_selector("[data-folder]")
             check(page.locator("[data-folder]").count() == 5, "Marvel muestra sus 5 subcarpetas")
             page.screenshot(path=str(SHOTS / f"{theme}-carpetas.png"))
+            if theme == "dark":
+                # Atrás: entrar en una película, «‹» de la app y después atrás del navegador/teléfono
+                page.goto(f"http://localhost:{PORT}/index.html#/")
+                page.wait_for_selector("[data-tile]")
+                page.click("[data-tile][href='#/c/marvel']")
+                page.wait_for_selector("[data-folder]")
+                page.click("[data-folder]:has-text('X-Men')")
+                page.wait_for_selector("[data-card]")
+                page.click("[data-card]:has-text('Logan')")
+                page.wait_for_selector("#cover-change")
+                page.click("[data-back]")
+                page.wait_for_selector("[data-card]")
+                check("/f/" in page.url, f"«‹» vuelve a la carpeta ({page.url})")
+                page.go_back()
+                page.wait_for_timeout(300)
+                check(page.url.endswith("#/c/marvel"), f"atrás después de «‹» no vuelve a entrar en la película ({page.url})")
+                page.go_forward(); page.wait_for_timeout(200)
+                page.click("[data-card]:has-text('Logan')")
+                page.wait_for_selector("#cover-change")
+                page.click("#cover-change")
+                page.click("#cover-search")
+                page.wait_for_selector(".cand", timeout=15000)
+                check(page.locator(".cand small", has_text="2017").count() >= 1, "los resultados de «Buscar otra» muestran el año")
+                page.screenshot(path=str(SHOTS / "dark-buscar-otra.png"))
+                page.keyboard.press("Escape")
+                page.goto(f"http://localhost:{PORT}/index.html#/")
+                page.wait_for_selector("[data-tile]")
+                page.click("[data-tile][href='#/c/marvel']")
+                page.wait_for_selector("[data-folder]")
+                page.go_back()
+                page.wait_for_timeout(300)
+                check(page.url.endswith("#/") or page.url.endswith("index.html"), f"y el siguiente atrás llega al inicio ({page.url})")
+                page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
+                page.wait_for_selector("[data-folder]")
             page.click("[data-folder]:has-text('X-Men')")
             page.wait_for_selector("[data-card]")
             check(page.locator("[data-card]").count() == 13 and page.locator("[data-card] h3").first.inner_text() == "X-Men", "la carpeta X-Men muestra sus 13 títulos en orden")
@@ -90,6 +125,11 @@ try:
             if theme == "dark":
                 page.click("[data-card]:has-text('Detective Conan')")
                 page.click("#cover-change")
+                page.wait_for_selector("#cover-sheet")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(200)
+                check(page.locator("#cover-sheet").count() == 0, "la hoja de carátula se cierra con atrás")
+                page.click("#cover-change")
                 png = ROOT / "tests" / "shots" / "mia.png"
                 import base64
                 png.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
@@ -104,12 +144,12 @@ try:
                 check(src == "manual", f"la carátula elegida a mano persiste y no la pisa la cola ({src})")
                 png.unlink()
 
-            page.goto(f"http://localhost:{PORT}/index.html#/c/marvel/todo")
+            page.goto(f"http://localhost:{PORT}/index.html#/c/peliculas/todo")
             page.wait_for_selector("[data-card]")
-            page.fill("#q", "x-men'97")
-            page.click("[data-card]:has-text(\"X-Men'97\")")
-            page.wait_for_selector("[data-season]")
-            check(page.locator("text=sin descargar").count() >= 1, "X-Men'97 muestra sin descargar")
+            page.fill("#q", "chamber")
+            page.click("[data-card]:has-text('Chamber of Secrets')")
+            page.wait_for_selector("#cover-change")
+            check(page.locator("text=sin descargar").count() >= 1, "Harry Potter 2 muestra sin descargar")
             page.screenshot(path=str(SHOTS / f"{theme}-xmen97.png"))
 
             page.goto(f"http://localhost:{PORT}/index.html#/c/animes")
@@ -151,8 +191,10 @@ try:
                 check(page.locator("[data-prow]").count() >= 1, "Pendientes lista títulos incompletos")
                 page.screenshot(path=str(SHOTS / "dark-pendientes.png"))
                 # Filtros y orden
-                page.goto(f"http://localhost:{PORT}/index.html#/c/marvel/todo")
+                page.goto(f"http://localhost:{PORT}/index.html#/c/peliculas/todo")
                 page.wait_for_selector("[data-card]")
+                page.fill("#q", "")
+                page.wait_for_timeout(150)
                 total = page.locator("[data-card]").count()
                 page.click("[data-estado=incompletas]")
                 page.wait_for_timeout(150)
@@ -204,14 +246,14 @@ try:
                 tmp.write_bytes((ROOT / "tests" / "fixtures" / "novelas.lst").read_bytes())
                 page.goto(f"http://localhost:{PORT}/index.html#/")
                 page.wait_for_selector("[data-tile]")
-                before = page.locator("[data-tile]").nth(2).inner_text()
+                before = page.locator("[data-tile][href='#/c/dc']").inner_text()
                 page.set_input_files("#file", str(tmp))
                 page.wait_for_selector("text=actualizado:")
                 try:
-                    page.wait_for_function("b => document.querySelectorAll('[data-tile]')[2].innerText !== b", arg=before, timeout=5000)
+                    page.wait_for_function("b => document.querySelector(`[data-tile][href='#/c/dc']`).innerText !== b", arg=before, timeout=5000)
                 except Exception:
                     pass
-                after = page.locator("[data-tile]").nth(2).inner_text()
+                after = page.locator("[data-tile][href='#/c/dc']").inner_text()
                 check(before != after, "cargar un .lst cambia el recuento de DC")
                 page.screenshot(path=str(SHOTS / "dark-importado.png"))
                 tmp.unlink()
@@ -225,6 +267,7 @@ try:
 finally:
     srv.terminate()
 
+errors = [e for e in errors if "https://img/" not in e]  # fotos de muestra de la prueba (no existen)
 check(not errors, f"errores de consola: {errors}")
 print("OK" if not fails else f"{len(fails)} fallas")
 sys.exit(1 if fails else 0)

@@ -59,3 +59,17 @@ test('al reemplazar una colección guarda las novedades frente al listado anteri
   await importLst({ name: 'Marvel (HD).lst', bytes: bytes('marvel') }, store, never);
   assert.equal((await store.getNews()).marvel, undefined, 'sin cambios no queda novedad');
 });
+
+test('varias partes: «-1» se suma a la colección y volver a cargarla la reemplaza', async () => {
+  const store = createStore(memoryAdapter());
+  const enc = (s) => new TextEncoder().encode(s);
+  const p0 = ['Serie A [2020] [HD]\\', '   A - S01E01.mkv     10', 'total files 1    total size 10'].join('\n');
+  const p1 = ['Serie B [2021] [HD]\\', '   B - S01E01.mkv     10', 'total files 1    total size 10'].join('\n');
+  const p1b = ['Serie C [2022] [HD]\\', '   C - S01E01.mkv     10', 'total files 1    total size 10'].join('\n');
+  await importLst({ name: 'Series [HD].lst', bytes: enc(p0) }, store, never);
+  await importLst({ name: 'Series [HD]-1.lst', bytes: enc(p1) }, store, never);
+  assert.deepEqual((await store.loadCollection('series')).items.map((i) => i.title), ['Serie A', 'Serie B']);
+  await importLst({ name: 'Series [HD]-1.lst', bytes: enc(p1b) }, store, never);
+  assert.deepEqual((await store.loadCollection('series')).items.map((i) => i.title), ['Serie A', 'Serie C']);
+  assert.deepEqual(Object.keys(await store.getParts('series')), ['part0', 'part1']);
+});

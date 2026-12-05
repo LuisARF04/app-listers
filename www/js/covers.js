@@ -116,22 +116,19 @@ const SOURCES = {
     }
     return out;
   },
+  async justwatch(item, fetcher) {
+    const query = 'query S($country:Country!,$language:Language!,$first:Int!,$filter:TitleFilter){popularTitles(country:$country,first:$first,filter:$filter,sortBy:POPULAR,sortRandomSeed:0){edges{node{objectType content(country:$country,language:$language){title originalReleaseYear posterUrl(profile:S718,format:JPG)}}}}}';
+    const variables = { country: 'MX', language: 'es', first: 5, filter: { searchQuery: item.title, objectTypes: [item.kind === 'movie' ? 'MOVIE' : 'SHOW'], includeTitlesWithoutUrl: true } };
+    const j = await req(fetcher, 'https://apis.justwatch.com/graphql', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, variables }) });
+    return (j?.data?.popularTitles?.edges ?? [])
+      .map((e) => e.node?.content)
+      .filter((c) => c?.posterUrl)
+      .map((c) => ({ title: c.title, year: c.originalReleaseYear ?? null, url: `https://images.justwatch.com${c.posterUrl}`, source: 'justwatch' }));
+  },
   async tvmaze(item, fetcher) {
     const j = await req(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
     return (j ?? [])
       .map((r) => ({ ref: r.show?.id ?? undefined, title: r.show?.name, year: yearOf(r.show?.premiered), url: r.show?.image?.original, source: 'tvmaze' }))
-      .filter((c) => c.url);
-  },
-  async 'itunes-tv'(item, fetcher) {
-    const j = await req(fetcher, `https://itunes.apple.com/search?term=${q(item.title)}&media=tvShow&entity=tvSeason&limit=5`);
-    return (j?.results ?? [])
-      .map((r) => ({ title: r.collectionName, year: yearOf(r.releaseDate), url: r.artworkUrl100 && big(r.artworkUrl100), source: 'itunes-tv' }))
-      .filter((c) => c.url);
-  },
-  async 'itunes-movie'(item, fetcher) {
-    const j = await req(fetcher, `https://itunes.apple.com/search?term=${q(item.title)}&media=movie&entity=movie&limit=5`);
-    return (j?.results ?? [])
-      .map((r) => ({ title: r.trackName, year: yearOf(r.releaseDate), url: r.artworkUrl100 && big(r.artworkUrl100), source: 'itunes-movie' }))
       .filter((c) => c.url);
   },
   async wikipedia(item, fetcher, limit = 5, lang = 'en') {
@@ -152,7 +149,7 @@ const SOURCES = {
     const tryName = async (name) => {
       const j = await req(fetcher, wikiBase(lang) + (name.includes('%') ? name : q(name).replace(/%28/g, '(').replace(/%29/g, ')')));
       const url = j?.originalimage?.source ?? j?.thumbnail?.source;
-      if (url && j.type !== 'disambiguation') out.push({ title: j.title ?? name, year: null, url, source });
+      if (url && j.type !== 'disambiguation') out.push({ title: j.title ?? name, year: Number(/\b(?:19|20)\d{2}\b/.exec(j.description ?? '')?.[0]) || null, url, source });
     };
     for (const name of names) {
       if (out.length >= limit) break;
@@ -175,10 +172,10 @@ export const SOURCE_NAMES = Object.keys(SOURCES);
 
 export function coverSourcesFor(item) {
   if (item.kind === 'series') {
-    if (item.collection === 'animes') return ['anilist', 'kitsu', 'shikimori', 'jikan', 'wikipedia'];
-    return item.collection === 'novelas' ? ['ecured', 'wikipedia-es', 'tvmaze', 'imdb', 'wikipedia'] : ['tvmaze', 'imdb', 'itunes-tv', 'wikipedia', 'wikipedia-es'];
+    if (item.collection === 'animes') return ['anilist', 'kitsu', 'shikimori', 'jikan', 'justwatch', 'wikipedia'];
+    return item.collection === 'novelas' ? ['ecured', 'wikipedia-es', 'tvmaze', 'imdb', 'justwatch', 'wikipedia'] : ['tvmaze', 'imdb', 'justwatch', 'wikipedia', 'wikipedia-es'];
   }
-  if (item.kind === 'movie') return ['imdb', 'itunes-movie', 'wikipedia', 'wikipedia-es'];
+  if (item.kind === 'movie') return ['imdb', 'justwatch', 'wikipedia', 'wikipedia-es'];
   if (item.kind === 'game') return ['wikipedia', 'imdb', 'wikipedia-es'];
   if (item.kind === 'program') return ['wikidata'];
   return [];
@@ -200,7 +197,7 @@ function nameScore(a, b) {
 }
 export function titleMatches(item, c) {
   if (!c.title) return true;
-  const mine = item.kind === 'program' ? programSearchName(item.title) : item.title;
+  const mine = item.matchTitle ?? (item.kind === 'program' ? programSearchName(item.title) : item.title);
   return Math.max(...[c.title, ...(c.alt ?? [])].filter(Boolean).map((t) => nameScore(mine, t))) >= 0.5;
 }
 export function yearMatches(item, c) {
@@ -216,11 +213,36 @@ function pick(list, item) {
   return (item.year && ok.find((c) => c.year === item.year)) || ok[0];
 }
 
+// Pista de la carpeta de arriba («Marvel's X-Men» → «X-Men»), sin palabras genéricas ni lo que ya dice el título.
+const GENERIC = new Set(['peliculas', 'otras', 'sagas', 'saga', 'series', 'serie', 'cinematic', 'universe', 'universo', 'collection', 'coleccion', 'hd']);
+const plainWord = (w) => w.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+export function folderHint(item) {
+  const seg = item.path?.[item.path.length - 1];
+  if (!seg) return null;
+  const inTitle = new Set(String(item.title).split(/[\s:]+/).map(plainWord));
+  let words = seg.replace(/'s\b/gi, '').split(/[\s:]+/).filter(Boolean)
+    .filter((w) => !GENERIC.has(plainWord(w)) && !/^\d{4}(-\d{4})?$/.test(w) && !inTitle.has(plainWord(w)));
+  if (words.length > 1) words = words.filter((w) => !/^(marvel|dc)$/i.test(w));
+  return words.join(' ') || null;
+}
+
+// Primero con el nombre de la carpeta; luego con el del archivo (otro idioma); y por último con la carpeta de arriba.
+function attemptsFor(item) {
+  const list = [item];
+  if (item.altTitle) list.push({ ...item, title: item.altTitle });
+  const hint = folderHint(item);
+  if (hint) list.push({ ...item, title: `${item.title} ${hint}`, matchTitle: item.title });
+  return list;
+}
+
 export async function findCoverUrl(item, fetcher, opts = {}) {
-  const first = await findCoverUrlFor(item, fetcher, opts);
-  if (first || !item.altTitle) return first;
-  // Nada con el nombre de la carpeta: se prueba con el nombre que trae el archivo (a menudo el otro idioma).
-  try { return await findCoverUrlFor({ ...item, title: item.altTitle }, fetcher, opts); } catch { return null; }
+  const [first, ...rest] = attemptsFor(item);
+  const hit = await findCoverUrlFor(first, fetcher, opts);
+  if (hit) return hit;
+  for (const it of rest) {
+    try { const h = await findCoverUrlFor(it, fetcher, opts); if (h) return h; } catch { /* sin respuesta: siguiente intento */ }
+  }
+  return null;
 }
 
 async function findCoverUrlFor(item, fetcher, { skip, onResult } = {}) {
@@ -255,24 +277,24 @@ export async function findSeasonCover(item, number, fetcher) {
   const j = await req(fetcher, `https://api.tvmaze.com/singlesearch/shows?q=${q(item.title)}&embed=seasons`);
   const okShow = j && titleMatches(item, { title: j.name });
   const hit = okShow && j?._embedded?.seasons?.find((x) => x.number === number && (x.image?.original ?? x.image?.medium));
-  if (hit) return { url: hit.image.original ?? hit.image.medium, source: 'tvmaze' };
-  const it = await req(fetcher, `https://itunes.apple.com/search?term=${q(item.title)}&media=tvShow&entity=tvSeason&limit=15`);
-  const re = new RegExp(`(season|temporada)\\s+${number}\\b`, 'i');
-  const m = (it?.results ?? []).find((r) => re.test(r.collectionName ?? '') && r.artworkUrl100);
-  return m ? { url: big(m.artworkUrl100), source: 'itunes-tv' } : null;
+  return hit ? { url: hit.image.original ?? hit.image.medium, source: 'tvmaze' } : null;
 }
 
 // Varias coincidencias de todas las fuentes, para elegir la carátula a mano.
 export async function searchCandidates(item, fetcher) {
   const all = [];
-  for (const it of [item, ...(item.altTitle ? [{ ...item, title: item.altTitle }] : [])]) {
+  for (const it of attemptsFor(item)) {
     for (const name of coverSourcesFor(it)) {
       try { all.push(...(await SOURCES[name](it, fetcher, 5))); } catch { /* esa fuente no responde */ }
     }
   }
   const seen = new Set();
   return all.filter((c) => (seen.has(c.url) ? false : seen.add(c.url)))
-    .map(({ ref, ...c }) => (ref === undefined ? c : { ...c, ref }));
+    .map(({ ref, ...c }) => {
+      // Si la fuente no da el año, a veces viene en el título («Logan (2017 film)»).
+      const year = c.year ?? (Number(/\b(?:19|20)\d{2}\b/.exec(c.title ?? '')?.[0]) || null);
+      return ref === undefined ? { ...c, year } : { ...c, year, ref };
+    });
 }
 
 // Espacia las peticiones al mismo servidor (límites de uso de cada API).
@@ -299,9 +321,8 @@ export async function testSources(fetcher) {
     shikimori: { collection: 'animes', kind: 'series', title: 'Naruto' },
     jikan: { collection: 'animes', kind: 'series', title: 'Naruto' },
     imdb: { collection: 'marvel', kind: 'movie', title: 'Iron Man', year: 2008 },
+    justwatch: { collection: 'peliculas', kind: 'movie', title: 'Coco', year: 2017 },
     tvmaze: { collection: 'marvel', kind: 'series', title: 'Loki' },
-    'itunes-tv': { collection: 'marvel', kind: 'series', title: 'Loki' },
-    'itunes-movie': { collection: 'marvel', kind: 'movie', title: 'Iron-Man', year: 2008 },
     wikipedia: { collection: 'programas', kind: 'program', title: 'Firefox' },
     wikidata: { collection: 'programas', kind: 'program', title: 'Firefox' },
     ecured: { collection: 'novelas', kind: 'series', title: 'Los Hijos de Pandora' },
@@ -335,8 +356,14 @@ export function createCoverQueue({
   const blockedUntil = new Map();
   let running = false, paused = false, done = 0, total = 0, busy = 0;
 
-  const skip = (name) => (blockedUntil.get(name) ?? 0) > Date.now();
+  // Un motor que no acierta nunca (p. ej. bloqueado o sin catálogo para tu país) deja de usarse en esta sesión.
+  const tally = new Map();
+  const useless = (name) => { const t = tally.get(name); return !!t && t.tries >= 8 && t.ok === 0; };
+  const skip = (name) => (blockedUntil.get(name) ?? 0) > Date.now() || useless(name);
   function noteSource(name, status, err) {
+    const t = tally.get(name) ?? { tries: 0, ok: 0 };
+    t.tries++; if (status === 'ok') t.ok++;
+    tally.set(name, t);
     if (status === 'error') {
       const n = (streak.get(name) ?? 0) + 1;
       streak.set(name, n);

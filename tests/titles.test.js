@@ -109,6 +109,9 @@ test('fileTitle: nombre del título según el archivo (otro idioma o nombre comp
     '[APTX-Fansub] Magic Kaito 2010 - 01 FHD [B5CFD8B6].mp4': 'Magic Kaito',
     'It Takes Two [010092A0172E4000][v0].nsp': 'It Takes Two',
     'Marvel One-Shot_El Consultor (2011).mkv': 'Marvel One-Shot: El Consultor',
+    'Chainsaw Man La Película Arco de Reze (2025) iT WEB-DL 1080p Latino.mkv': 'Chainsaw Man La Película Arco de Reze',
+    'Euroviaje Censurado (2004) UNRATED BDRip x265 1080p Latino.mkv': 'Euroviaje Censurado',
+    'Mother Mary (2026) AMZN WEB-DL 1080p.mkv': 'Mother Mary',
     'Arrow - S01E01 - Piloto (x264 1080p NF WEB-DL audio es-419 en subt es-419) [GDriveLatinoHD].mkv': 'Arrow',
   };
   for (const [name, want] of Object.entries(cases)) assert.equal(fileTitle(name), want, name);

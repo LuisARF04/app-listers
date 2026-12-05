@@ -87,6 +87,14 @@ export function createStore(kv) {
     async setTheme(t) {
       await kv.set('theme', t);
     },
+    // Texto de cada parte del listado ({ part0, part1… }); los guardados antes como un solo texto valen como part0.
+    async getParts(col) {
+      const p = await kv.get(`parts:${col}`);
+      if (p) return p;
+      const raw = await kv.get(`raw:${col}`);
+      return raw ? { part0: raw } : {};
+    },
+    async setParts(col, parts) { await kv.set(`parts:${col}`, parts); },
     async setRaw(col, text) { await kv.set(`raw:${col}`, text); },
     async getRaw(col) { return (await kv.get(`raw:${col}`)) ?? null; },
     async setDetails(id, d) { await kv.set(`det:${id}`, d); },

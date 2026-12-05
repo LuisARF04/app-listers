@@ -189,3 +189,12 @@ main{padding:0 16px}
 .fthumb{width:48px;flex:none;border-radius:8px}
 .fthumb .init{font-size:15px}
 .frow .hico{width:48px;height:48px;border-radius:12px}
+
+/* Resultados al cambiar carátula: foto, título, año y fuente */
+.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px 10px;margin:4px 0 8px}
+.cand{display:block;padding:0;border:0;background:none;color:var(--fg);text-align:left;cursor:pointer;font:inherit;transition:transform .15s var(--ease)}
+.cand:active{transform:scale(.96)}
+.cand .poster{display:block;--h:220}
+.cand img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cand b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:6px;font-size:12.5px;font-weight:500;line-height:1.3}
+.cand small{display:block;color:var(--mute);font-size:11.5px;margin-top:1px}

@@ -72,14 +72,17 @@ export function parseNsp(fileName) {
 
 // Nombre del título tal como lo trae un archivo de vídeo o de juego (suele ser el otro idioma o el nombre completo).
 const VIDEO = /\.(mkv|mp4|avi|m4v|mov|wmv|ts|nsp|nsz|xci|xcz)$/i;
-const CUT = /\s(?:-\s*)?(?:S\d{1,2}\s?E\d+|S\d{1,2}\b|\d{3,4}\b|WEB-?DL|BR-?rip|BD-?rip|HDTV|1080p|720p|2160p|4K|x26[45]|HEVC|IMAX|Dual|Latino|FHD|NF|MAX|CR)/i;
+const CUT = /\s(?:-\s*)?(?:S\d{1,2}\s?E\d+|S\d{1,2}\b|\d{3,4}\b|WEB-?DL|BR-?rip|BD-?rip|HDTV|1080p|720p|2160p|4K|x26[45]|HEVC|IMAX|Dual|Latino|FHD|NF|MAX|CR|UNRATED|AMZN|DSNP|HMAX|ATVP|PCOK)/i;
+const CUT_CASE = /\siT\b/; // etiqueta de iTunes: solo así, en minúscula-mayúscula («It» es una palabra normal)
 export function fileTitle(name) {
   if (!VIDEO.test(name)) return null;
   let t = name.replace(/\.[^.]+$/, '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
   if (!/\s/.test(t.trim()) && (t.match(/\./g) ?? []).length >= 2) t = t.replace(/\./g, ' ');
   t = ` ${t.replace(/_\s*/g, ': ')} `;
-  const m = CUT.exec(t);
-  if (m) t = t.slice(0, m.index);
+  for (const re of [CUT, CUT_CASE]) {
+    const m = re.exec(t);
+    if (m) t = t.slice(0, m.index);
+  }
   t = t.replace(/\s+/g, ' ').replace(/^[\s\-:]+|[\s\-:]+$/g, '').trim();
   return t || null;
 }

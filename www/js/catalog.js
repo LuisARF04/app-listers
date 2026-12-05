@@ -1,6 +1,7 @@
 // Convierte el árbol de un listado (parser.js) en la lista de elementos del catálogo.
 import { cleanTitle, parseEpisode, parseNsp, fileTitle } from './titles.js';
 import { mediaInfo, isAiring } from './media.js';
+import { parseLst } from './parser.js';
 const EMISION = /\s*[\[(]?\s*en\s+emisi[oó]n\s*[\])]?/gi;
 const noMark = (n) => n.replace(EMISION, '').trim();
 
@@ -16,6 +17,8 @@ export function collectionFromFilename(name) {
   const tokens = norm(name).split(/[^a-z0-9]+/).filter(Boolean);
   const table = {
     anime: 'animes', animes: 'animes',
+    serie: 'series', series: 'series',
+    pelicula: 'peliculas', peliculas: 'peliculas', pelis: 'peliculas',
     marvel: 'marvel', dc: 'dc',
     novela: 'novelas', novelas: 'novelas',
     juego: 'juegos', juegos: 'juegos',
@@ -23,6 +26,12 @@ export function collectionFromFilename(name) {
   };
   for (const t of tokens) if (table[t]) return table[t];
   return null;
+}
+
+// Un listado puede venir en varias partes: «Series [HD].lst», «Series [HD]-1.lst», «Series [HD]-2.lst»…
+export function partKey(fileName) {
+  const m = /-(\d+)\.[^.]+$/.exec(String(fileName));
+  return `part${m ? Number(m[1]) : 0}`;
 }
 
 export function episodeRanges(nums) {
@@ -74,13 +83,21 @@ function makeSeason(label, number, files) {
   };
 }
 
+function seasonNumberOf(name) {
+  const c = cleanTitle(name).season;
+  if (c != null) return c;
+  const m = /^\s*(?:T|S|Temporada\s*|Season\s*)0*(\d{1,2})\s*$/i.exec(name);
+  return m ? Number(m[1]) : null;
+}
+
 // Archivos directos como temporada "Única" + cada carpeta (aplanada) con archivos.
 function seasonsOf(dir, titleSeason) {
   const seasons = [];
-  if (dir.files.length) seasons.push(makeSeason('Única', titleSeason, dir.files));
+  const hasVideo = (files) => files.some((f) => parseEpisode(f.name).isVideo);
+  if (hasVideo(dir.files)) seasons.push(makeSeason('Única', titleSeason, dir.files));
   const walk = (d) => {
     for (const [name, sub] of d.dirs) {
-      if (sub.files.length) seasons.push(makeSeason(name, cleanTitle(name).season, sub.files));
+      if (hasVideo(sub.files)) seasons.push(makeSeason(name, seasonNumberOf(name), sub.files));
       walk(sub);
     }
   };
@@ -200,7 +217,7 @@ function dedupe(items) {
 }
 
 // Sube cuando cambia lo que se calcula de cada título: los listados guardados se reconstruyen.
-export const CATALOG_VERSION = 2;
+export const CATALOG_VERSION = 3;
 
 export function buildCatalog(root, collection) {
   const items = [];
@@ -218,6 +235,7 @@ export function buildCatalog(root, collection) {
         items.push(
           baseItem(collection, series ? 'series' : 'movie', name, dir, {
             group,
+            path: [group],
             seasons: series ? seasonsOf(dir, cleanTitle(name).season) : [],
           }),
         );
@@ -235,6 +253,103 @@ export function buildCatalog(root, collection) {
     }
   }
 
+  if (collection === 'series') {
+    for (const [name, dir] of root.dirs) items.push(baseItem(collection, 'series', name, dir, { seasons: seasonsOf(dir, cleanTitle(name).season) }));
+    for (const f of root.files) items.push(toolItem(collection, f));
+    return dedupe(mergeSeries(items));
+  }
+  if (collection === 'peliculas') return dedupe(moviesOf(root, collection));
+
   for (const f of root.files) items.push(toolItem(collection, f));
   return dedupe(items);
+}
+
+// Varias partes de un mismo listado se juntan en un solo árbol antes de construir el catálogo.
+function mergeTree(into, from) {
+  into.files.push(...from.files);
+  for (const [name, d] of from.dirs) {
+    if (into.dirs.has(name)) mergeTree(into.dirs.get(name), d);
+    else into.dirs.set(name, d);
+  }
+  return into;
+}
+
+export function buildCatalogFromTexts(texts, collection) {
+  const root = texts.map((t) => parseLst(t).root).reduce((a, b) => mergeTree(a, b));
+  return buildCatalog(root, collection);
+}
+
+// Series repartidas: «House of the Dragon [Temporada 3]» se une a «House of the Dragon»; y una temporada
+// suelta cuyo nombre es el principio de otra serie («High Potential [Temporada 2]») también.
+const words = (t) => norm(t).split(/[^a-z0-9]+/).filter(Boolean);
+function mergeSeries(items) {
+  const out = [];
+  for (const it of items) {
+    const w = words(it.title);
+    const explicitSeason = it.seasons.length === 1 && it.seasons[0].number != null;
+    const target = out.find((o) => {
+      const ow = words(o.title);
+      if (ow.join(' ') === w.join(' ')) return true;
+      if (!explicitSeason) return false;
+      return w.length < ow.length && w.every((x, i) => ow[i] === x);
+    });
+    if (!target) { out.push(it); continue; }
+    target.seasons = [...target.seasons, ...it.seasons].sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+    target.files += it.files;
+    target.bytes += it.bytes;
+    target.emptyFiles += it.emptyFiles;
+    target.airing = target.airing || it.airing;
+    const ys = [target.year, it.year, ...String(target.years ?? '').split('-'), ...String(it.years ?? '').split('-')].map(Number).filter(Boolean);
+    if (ys.length) { const lo = Math.min(...ys), hi = Math.max(...ys); target.years = lo === hi ? String(lo) : `${lo}-${hi}`; }
+    target.media = {
+      qualities: [...new Set([...target.media.qualities, ...it.media.qualities])],
+      audio: [...new Set([...target.media.audio, ...it.media.audio])],
+    };
+    const st = statusOf(target.files, target.emptyFiles);
+    target.status = target.airing && st !== 'empty' ? 'airing' : st;
+  }
+  return out;
+}
+
+// Películas: carpetas del listado como subcarpetas; dentro, una saga es una carpeta con varias películas.
+const VIDEO = /\.(mkv|mp4|avi|m4v|mov|wmv|ts)$/i;
+function movieName(raw) {
+  const c = cleanTitle(raw);
+  if (c.year) return `${c.title} [${c.year}]`;
+  const y = /[\[(]((?:19|20)\d{2})[\])]/.exec(raw)?.[1] ?? /\b((?:19|20)\d{2})\b/.exec(raw)?.[1];
+  const t = fileTitle(`${raw}.mkv`) ?? c.title;
+  return y ? `${t} [${y}]` : t;
+}
+function movieFromFile(collection, f, path) {
+  const name = movieName(f.name.replace(/\.[^.]+$/, ''));
+  return { ...baseItem(collection, 'movie', name, { files: [f], dirs: new Map() }), group: path[0], path };
+}
+function groupLabel(raw) {
+  const c = cleanTitle(raw);
+  const extra = [...raw.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]).filter((x) => !/^(HD|IMAX HD|MKV|60 FPS HD)$/i.test(x));
+  if (!extra.length) return c.title;
+  return /^\d{4}(-\d{4})?$/.test(extra[0]) ? `${c.title} ${extra[0]}` : extra[0];
+}
+function moviesOf(root, collection) {
+  const items = [];
+  const videosIn = (d) => d.files.filter((f) => VIDEO.test(f.name));
+  for (const [gName, gDir] of root.dirs) {
+    const group = groupLabel(gName);
+    for (const [name, dir] of gDir.dirs) {
+      const subWithVideo = [...dir.dirs].filter(([, d]) => videosIn(d).length || [...d.dirs.values()].some((x) => videosIn(x).length));
+      const direct = videosIn(dir);
+      const isSagaOfFiles = direct.length >= 2 && /\d{4}-\d{4}/.test(name);
+      if (subWithVideo.length >= 2 || isSagaOfFiles) {
+        const saga = cleanTitle(name).title;
+        const path = [group, saga];
+        for (const [mName, mDir] of dir.dirs) items.push({ ...baseItem(collection, 'movie', movieName(mName), mDir), group, path });
+        for (const f of direct) items.push(movieFromFile(collection, f, path));
+      } else {
+        items.push({ ...baseItem(collection, 'movie', movieName(name), dir), group, path: [group] });
+      }
+    }
+    for (const f of videosIn(gDir)) items.push(movieFromFile(collection, f, [group]));
+  }
+  for (const f of root.files.filter((x) => VIDEO.test(x.name))) items.push(movieFromFile(collection, f, ['Otras películas']));
+  return items;
 }

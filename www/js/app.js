@@ -1,11 +1,12 @@
 import { parseLst, decodeBytes } from './parser.js';
-import { buildCatalog, CATALOG_VERSION, searchItems } from './catalog.js';
+import { buildCatalogFromTexts, partKey, CATALOG_VERSION, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
 import { esc, COLLECTIONS, homeView, collectionView, foldersView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
-import { foldersOf, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
-import { importLst } from './importer.js';
+import { folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
+import { importLst, saveParts } from './importer.js';
 import { createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
 import { APP_VERSION } from './version.js';
+import { createNavStack } from './nav.js';
 import { createDetailsQueue } from './details.js';
 import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
@@ -16,7 +17,7 @@ const hooks = window.__cover ?? {}; // gancho solo para pruebas (fetcher falso)
 const baseFetch = hooks.fetcher ?? ((u, o) => fetch(u, o));
 // Límites de uso de cada servicio: milisegundos mínimos entre peticiones al mismo servidor.
 const fetcher = hooks.intervalMs === 0 ? baseFetch : createThrottledFetcher(baseFetch, {
-  'api.jikan.moe': 1100, 'itunes.apple.com': 3000, 'kitsu.io': 300,
+  'api.jikan.moe': 1100, 'apis.justwatch.com': 300, 'kitsu.io': 300,
   'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50, 'shikimori.one': 400, 'www.wikidata.org': 100, 'www.ecured.cu': 300, 'v3.sg.media-imdb.com': 200,
 });
 const imageLoader = hooks.imageLoader ?? makeImageLoader(baseFetch);
@@ -48,6 +49,36 @@ const detailsQueue = createDetailsQueue({
   fetcher, store, concurrency: 2,
   onStored: (item, d) => { detCache.set(item.id, d); if (onItem(item.id)) redrawItem(); },
 });
+// Historial de pantallas y hoja abierta (para el «‹» de la app y el botón atrás del teléfono).
+const nav = createNavStack();
+let replacing = false;
+let openSheetClose = null;
+function onHashChange() {
+  const h = location.hash || '#/';
+  if (replacing) { nav.replaceTop(h); replacing = false; } else nav.visit(h);
+  openSheetClose?.();
+  route();
+}
+function goBack(target) {
+  if (nav.previous() === target) { history.back(); return; }
+  replacing = true;
+  location.replace(target);
+}
+// «‹» de la barra: vuelve atrás de verdad en el historial.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-back]');
+  if (!a) return;
+  e.preventDefault();
+  goBack(a.getAttribute('href'));
+});
+// Botón atrás del teléfono: primero cierra la hoja abierta; luego retrocede; en el inicio sale de la app.
+window.Capacitor?.Plugins?.App?.addListener?.('backButton', () => {
+  if (openSheetClose) { openSheetClose(); return; }
+  if (nav.canGoBack()) { history.back(); return; }
+  if ((location.hash || '#/') !== '#/') { goBack('#/'); return; }
+  window.Capacitor.Plugins.App.exitApp?.();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') openSheetClose?.(); });
 window.__ctx = ctx;
 
 function toast(msg) {
@@ -58,30 +89,44 @@ function toast(msg) {
   setTimeout(() => t.remove(), 2800);
 }
 
-async function firstRun() {
-  const manifest = await (await fetch('lists/manifest.json')).json();
-  for (const [key, path] of Object.entries(manifest)) {
-    const text = decodeBytes(await (await fetch(path)).arrayBuffer());
-    await store.saveCollection(key, buildCatalog(parseLst(text).root, key), { fileName: path.split('/').pop(), loadedAt: Date.now(), catalogVersion: CATALOG_VERSION });
-    await store.setRaw(key, text);
-  }
+// Listados incluidos en la app (manifest: colección -> archivos; «updated» = los que trae nuevos esta versión).
+async function bundledManifest() {
+  try { return await (await fetch('lists/manifest.json')).json(); } catch { return { lists: {}, updated: [], version: 0 }; }
+}
+async function bundledParts(paths) {
+  const parts = {};
+  for (const p of paths) parts[partKey(p)] = decodeBytes(await (await fetch(p)).arrayBuffer());
+  return parts;
 }
 
-// Listados guardados con una versión anterior del catálogo: se reconstruyen desde su texto original
-// (o desde el listado incluido en la app, si es ese mismo archivo). Si no se puede, se pide volver a cargarlo.
+async function firstRun() {
+  const m = await bundledManifest();
+  for (const [key, paths] of Object.entries(m.lists)) await saveParts(store, key, await bundledParts(paths), paths[0].split('/').pop());
+  await store.setNews({});
+  await store.setFlag(`lists-v${m.version}`);
+}
+
+// Al actualizar la app: los listados nuevos incluidos reemplazan a los guardados (y salen en Novedades);
+// el resto se reconstruye desde su texto guardado si cambió la forma de leer los listados.
 async function upgradeCatalog() {
   const stale = [];
-  let manifest = {};
-  try { manifest = await (await fetch('lists/manifest.json')).json(); } catch { /* sin listados incluidos */ }
+  const m = await bundledManifest();
+  if (m.version && !(await store.getFlag(`lists-v${m.version}`))) {
+    for (const key of m.updated ?? []) {
+      try { await saveParts(store, key, await bundledParts(m.lists[key]), m.lists[key][0].split('/').pop()); } catch { /* sigue con el resto */ }
+    }
+    await store.setFlag(`lists-v${m.version}`);
+  }
   for (const [key, col] of Object.entries(await store.loadAll())) {
     if (col.meta?.catalogVersion === CATALOG_VERSION) continue;
-    let text = await store.getRaw(key);
-    const path = manifest[key];
-    if (!text && path && path.split('/').pop() === col.meta?.fileName) {
-      try { text = decodeBytes(await (await fetch(path)).arrayBuffer()); await store.setRaw(key, text); } catch { /* nada */ }
+    let parts = await store.getParts(key);
+    if (!Object.keys(parts).length && m.lists?.[key]) {
+      try { parts = await bundledParts(m.lists[key]); } catch { /* nada */ }
     }
-    if (!text) { stale.push(key); continue; }
-    await store.saveCollection(key, buildCatalog(parseLst(text).root, key), { ...col.meta, catalogVersion: CATALOG_VERSION });
+    if (!Object.keys(parts).length) { stale.push(key); continue; }
+    const keys = Object.keys(parts).sort();
+    await store.saveCollection(key, buildCatalogFromTexts(keys.map((k) => parts[k]), key), { ...col.meta, catalogVersion: CATALOG_VERSION });
+    await store.setParts(key, parts);
   }
   return stale;
 }
@@ -120,20 +165,24 @@ async function boot() {
     app.innerHTML = '<main><p class="empty">Preparando tu catálogo…</p></main>';
     try { await firstRun(); } catch (e) { app.innerHTML = `<main><p class="empty">No se pudieron leer los listados incluidos. ${e.message}</p></main>`; return; }
     ctx.collections = await store.loadAll();
-  } else if (Object.values(ctx.collections).some((c) => c.meta?.catalogVersion !== CATALOG_VERSION)) {
+  } else {
     ctx.staleLists = await upgradeCatalog();
     ctx.collections = await store.loadAll();
     // Los títulos que ahora tienen nombre alternativo vuelven a buscar carátula y ficha si antes no encontraron nada.
-    for (const it of allItems().filter((i) => i.altTitle)) {
-      if ((await store.getCover(it.id))?.source === 'none') await store.clearCover(it.id);
-      if ((await store.getDetails(it.id))?.empty) await store.clearDetails(it.id);
+    if (!(await store.getFlag('alt-retry-v1'))) {
+      for (const it of allItems().filter((i) => i.altTitle)) {
+        if ((await store.getCover(it.id))?.source === 'none') await store.clearCover(it.id);
+        if ((await store.getDetails(it.id))?.empty) await store.clearDetails(it.id);
+      }
+      await store.setFlag('alt-retry-v1');
     }
     if (ctx.staleLists.length) {
       const names = ctx.staleLists.map((k) => COLLECTIONS.find((c) => c.key === k)?.name ?? k).join(', ');
       setTimeout(() => toast(`Vuelve a cargar el .lst de ${names} para aplicar las mejoras`), 800);
     }
   }
-  addEventListener('hashchange', route);
+  nav.visit(location.hash || '#/');
+  addEventListener('hashchange', onHashChange);
   route();
   startCovers();
   addEventListener('online', startCovers);
@@ -167,29 +216,32 @@ function route() {
     const def = COLLECTIONS.find((c) => c.key === m[1]);
     if (!def) return go('#/');
     const all = ctx.collections[def.key]?.items ?? [];
-    const folders = foldersOf(all);
-    const folderName = m[3] ? decodeURIComponent(m[3]) : null;
-    // Colecciones con subcarpetas (Marvel, DC…): primero se eligen las carpetas.
-    if (!m[2] && folders.length > 1) {
-      app.innerHTML = foldersView(def, folders);
-      queue.enqueue(all);
+    const prefix = m[3] ? m[3].split('/').map(decodeURIComponent) : [];
+    const level = folderLevel(all, prefix);
+    const hrefOf = (p) => (p.length ? `#/c/${def.key}/f/${p.map(encodeURIComponent).join('/')}` : `#/c/${def.key}`);
+    const back = prefix.length ? hrefOf(prefix.slice(0, -1)) : m[2] === 'todo' ? `#/c/${def.key}` : '#/';
+    // Un nivel con subcarpetas (Marvel, Películas → Sagas…): primero se eligen las carpetas.
+    if (m[2] !== 'todo' && (level.folders.length > 1 || (level.folders.length && level.loose.length))) {
+      const title = prefix.length ? prefix[prefix.length - 1] : def.name;
+      app.innerHTML = foldersView(def, level.folders, { title, back, prefix, hrefOf, loose: level.loose, top: !prefix.length, total: all.length });
+      queue.enqueue(level.loose.length ? level.loose : all);
       paintCovers(app);
       const gq = app.querySelector('#q'), out = app.querySelector('#results'), list = app.querySelector('#folders');
+      const scope = prefix.length ? level.folders.flatMap((f) => f.items).concat(level.loose) : all;
       gq.addEventListener('input', () => {
         const q = gq.value.trim();
         out.hidden = !q; list.hidden = !!q;
         if (!q) return;
-        out.innerHTML = gridHtml(searchItems(all, q), viewOpts({ flat: true }));
+        out.innerHTML = gridHtml(searchItems(scope, q), viewOpts({ flat: true }));
         paintCovers(out);
       });
       return;
     }
-    const folder = folderName ? folders.find((f) => f.name === folderName) : null;
-    if (folderName && !folder) return go(`#/c/${def.key}`);
-    const items = folder ? folder.items : all;
-    const stKey = folder ? `${def.key}/${folder.name}` : def.key;
+    if (prefix.length && !level.loose.length && !level.folders.length) return go(`#/c/${def.key}`);
+    const folder = prefix.length ? { name: prefix[prefix.length - 1] } : null;
+    const items = prefix.length ? [...level.loose, ...level.folders.flatMap((f) => f.items)] : all;
+    const stKey = prefix.length ? `${def.key}/${prefix.join('/')}` : def.key;
     const st = (ctx.colState[stKey] ??= {});
-    const back = m[2] && folders.length > 1 ? `#/c/${def.key}` : '#/';
     app.innerHTML = collectionView(folder ? { ...def, name: folder.name } : def, st, back);
     queue.enqueue(items, { first: true }); // lo que estás viendo se busca primero
     const res = app.querySelector('#results');
@@ -308,11 +360,12 @@ function chooseCollection() {
   return new Promise((resolve) => {
     document.body.insertAdjacentHTML('beforeend', chooserSheet());
     const sheet = document.getElementById('chooser');
+    const done = (v) => { sheet.remove(); openSheetClose = null; resolve(v); };
+    openSheetClose = () => done(null);
     sheet.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pick]');
       if (!b && e.target !== sheet) return;
-      sheet.remove();
-      resolve(b?.dataset.pick || null);
+      done(b?.dataset.pick || null);
     });
   });
 }
@@ -470,7 +523,8 @@ function openCoverSheet(item, state = {}) {
   const canSearch = !!coverSourceFor(item);
   document.body.insertAdjacentHTML('beforeend', coverSheet({ canSearch, candidates: state.candidates, message: state.message }));
   const sheet = document.getElementById('cover-sheet');
-  const close = () => sheet.remove();
+  const close = () => { sheet.remove(); if (openSheetClose === close) openSheetClose = null; };
+  openSheetClose = close;
   sheet.querySelector('#cover-close').onclick = close;
   sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
   sheet.querySelector('#cover-file').onchange = async (e) => {

@@ -3,6 +3,8 @@ import { generatedCover } from './cover-art.js';
 import { seasonEpisodes } from './details.js';
 
 export const COLLECTIONS = [
+  { key: 'peliculas', name: 'Películas', hue: 40, icon: 'film' },
+  { key: 'series', name: 'Series', hue: 190, icon: 'tv' },
   { key: 'animes', name: 'Animes', hue: 18, icon: 'tv' },
   { key: 'marvel', name: 'Marvel', hue: 355, icon: 'film' },
   { key: 'dc', name: 'DC', hue: 215, icon: 'film' },
@@ -42,7 +44,7 @@ const plural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : many}`;
 
 export function bar({ title, back, settings }) {
   return `<header class="bar">
-    ${back ? `<a class="icon-btn" href="${esc(back)}" aria-label="Volver">${icon('back')}</a>` : ''}
+    ${back ? `<a class="icon-btn" href="${esc(back)}" data-back aria-label="Volver">${icon('back')}</a>` : ''}
     <h1>${esc(title)}</h1>
     ${settings ? `<a class="icon-btn" href="#/ajustes" aria-label="Ajustes">${icon('gear')}</a>` : ''}
   </header>`;
@@ -168,27 +170,27 @@ export function filtersHtml(st = {}) {
   </div>`;
 }
 
-export function foldersView(def, folders) {
-  const total = folders.reduce((n, f) => n + f.items.length, 0);
+export function foldersView(def, folders, o) {
   const rows = folders.map((f) => {
     const years = f.items.map((i) => i.year).filter(Boolean);
     const span = years.length ? (Math.min(...years) === Math.max(...years) ? `${Math.min(...years)}` : `${Math.min(...years)}-${Math.max(...years)}`) : '';
     const first = f.items.find((i) => i.kind !== 'tool') ?? f.items[0];
     const g = generatedCover(first.title, first.kind);
-    return `<a class="frow" href="#/c/${def.key}/f/${encodeURIComponent(f.name)}" data-folder>
+    return `<a class="frow" href="${o.hrefOf([...o.prefix, f.name])}" data-folder>
       <div class="poster fthumb" data-cover="${esc(first.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(generatedCover(f.name.replace(/^(Marvel'?s|DC)\s+/i, ''), 'movie').initials)}</span></div>
       <span class="hname">${esc(f.name)}<small>${[plural(f.items.length, 'título', 'títulos'), span, fmtBytes(f.bytes)].filter(Boolean).join(' · ')}</small></span>
       ${icon('chev')}</a>`;
   }).join('');
-  return `${bar({ title: def.name, back: '#/' })}<main>
+  return `${bar({ title: o.title, back: o.back })}<main>
     <div class="search"><input id="q" type="search" inputmode="search" enterkeyhint="search" autocomplete="off"
-      placeholder="Buscar en ${esc(def.name)}" aria-label="Buscar en ${esc(def.name)}"></div>
+      placeholder="Buscar en ${esc(o.title)}" aria-label="Buscar en ${esc(o.title)}"></div>
     <div id="results" hidden></div>
     <div id="folders">
       <nav class="group">${rows}</nav>
-      <nav class="group gap"><a class="frow" href="#/c/${def.key}/todo" data-folder-all>
+      ${o.loose.length ? `<h2 class="sec">Títulos</h2>${gridHtml(o.loose, { flat: true })}` : ''}
+      ${o.top ? `<nav class="group gap"><a class="frow" href="#/c/${def.key}/todo" data-folder-all>
         <span class="hico" style="--h:${def.hue}">${icon(def.icon)}</span>
-        <span class="hname">Ver todo<small>${plural(total, 'título', 'títulos')} de todas las carpetas</small></span>${icon('chev')}</a></nav>
+        <span class="hname">Ver todo<small>${plural(o.total, 'título', 'títulos')} de todas las carpetas</small></span>${icon('chev')}</a></nav>` : ''}
     </div></main>`;
 }
 
@@ -273,7 +275,9 @@ export function itemView(it, backHref, o = {}) {
 export function coverSheet({ canSearch, candidates, message }) {
   const list = candidates
     ? (candidates.length
-      ? candidates.map((c, i) => `<button class="btn ghost" data-cand="${i}">${esc(c.title)}${c.year ? ` (${c.year})` : ''}</button>`).join('')
+      ? `<div class="cands">${candidates.map((c, i) => `<button class="cand" data-cand="${i}">
+          <span class="poster"><img src="${esc(c.url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"></span>
+          <b>${esc(c.title)}</b><small>${c.year ? `${c.year} · ` : 'Año desconocido · '}${esc(SOURCE_LABELS[c.source] ?? c.source)}</small></button>`).join('')}</div>`
       : '<p class="empty">No hay otras coincidencias.</p>')
     : '';
   return `<div class="sheet" id="cover-sheet" role="dialog" aria-label="Cambiar carátula"><div>
@@ -288,7 +292,7 @@ export function coverSheet({ canSearch, candidates, message }) {
 
 export const SOURCE_LABELS = {
   anilist: 'AniList', kitsu: 'Kitsu', jikan: 'Jikan', tvmaze: 'TVMaze',
-  'itunes-tv': 'Apple series', 'itunes-movie': 'Apple películas', wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', wikidata: 'Wikidata (logos)', ecured: 'EcuRed',
+  justwatch: 'JustWatch', wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', wikidata: 'Wikidata (logos)', ecured: 'EcuRed',
 };
 
 export function sourcesResultHtml(list) {
