@@ -6,6 +6,7 @@ import { sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSea
 import { importLst } from './importer.js';
 import { createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
 import { APP_VERSION } from './version.js';
+import { createDetailsQueue } from './details.js';
 import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
 
@@ -39,6 +40,13 @@ const queue = createCoverQueue({
     h[status]++;
     if (status === 'error') h.last = err?.message ?? '';
   },
+});
+const detCache = new Map(); // id -> ficha (null = aún no descargada)
+const onItem = (id) => location.hash === `#/i/${encodeURIComponent(id)}`;
+function redrawItem() { const y = scrollY; route(); scrollTo(0, y); }
+const detailsQueue = createDetailsQueue({
+  fetcher, store, concurrency: 2,
+  onStored: (item, d) => { detCache.set(item.id, d); if (onItem(item.id)) redrawItem(); },
 });
 window.__ctx = ctx;
 
@@ -157,7 +165,21 @@ function route() {
     const it = allItems().find((i) => i.id === id);
     if (!it) return go('#/');
     const w = ctx.watch[it.id];
-    app.innerHTML = itemView(it, ctx.backTo ?? `#/c/${it.collection}`, { watch: w, progress: progressOf(it, w), fav: ctx.favs.includes(it.id) });
+    if (!detCache.has(it.id)) store.getDetails(it.id).then((d) => { detCache.set(it.id, d); if (onItem(it.id)) redrawItem(); });
+    app.innerHTML = itemView(it, ctx.backTo ?? `#/c/${it.collection}`, { watch: w, progress: progressOf(it, w), fav: ctx.favs.includes(it.id), details: detCache.get(it.id) });
+    detailsQueue.enqueue([it], { first: true });
+    app.querySelector('#syn-more')?.addEventListener('click', (e) => {
+      const open = app.querySelector('#syn').classList.toggle('clamp');
+      e.target.textContent = open ? 'Leer más' : 'Leer menos';
+    });
+    app.querySelector('#det-refresh')?.addEventListener('click', async () => {
+      await store.clearDetails(it.id);
+      detCache.set(it.id, null);
+      detailsQueue.enqueue([it], { first: true });
+      toast('Buscando datos…');
+      redrawItem();
+    });
+    app.querySelectorAll('[data-ext]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); openExternal(a.href); }));
     queue.enqueue([it], { first: true });
     app.querySelector('#cover-change').onclick = () => openCoverSheet(it);
     const redraw = () => { const y = scrollY; route(); scrollTo(0, y); };
@@ -192,6 +214,10 @@ function route() {
       if (!el) return;
       ctx.coverCounts = { con: rows.filter((r) => r.state === 'descargada' || r.state === 'manual').length, total: rows.length };
       el.textContent = `${ctx.coverCounts.con} de ${ctx.coverCounts.total} con carátula`;
+    });
+    store.countDetails().then((n) => {
+      const el = document.getElementById('det-progress');
+      if (el) el.textContent = `${n} de ${allItems().filter((i) => i.kind !== 'tool').length} títulos con ficha descargada`;
     });
     app.querySelectorAll('[data-theme-opt]').forEach((b) => {
       b.onclick = async () => { ctx.theme = b.dataset.themeOpt; applyTheme(); await store.setTheme(ctx.theme); route(); };
@@ -364,11 +390,18 @@ window.Capacitor?.Plugins?.App?.addListener?.('resume', async () => {
 });
 
 function startCovers() {
-  if (hooks.fetcher || navigator.onLine) queue.enqueue(allItems());
+  if (!hooks.fetcher && !navigator.onLine) return;
+  queue.enqueue(allItems());
+  detailsQueue.enqueue(allItems());
 }
 
-async function setManualCover(item, blob) {
-  await store.setCover(item.id, { blob, source: 'manual' });
+function openExternal(url) {
+  const browser = window.Capacitor?.Plugins?.Browser;
+  if (browser?.open) browser.open({ url }); else window.open(url, '_blank');
+}
+
+async function setManualCover(item, blob, ref) {
+  await store.setCover(item.id, { blob, source: 'manual', ...(ref ? { ref: ref.id, refSource: ref.source } : {}) });
   coverUrls.set(item.id, URL.createObjectURL(blob));
   for (const el of document.querySelectorAll(`[data-cover="${CSS.escape(item.id)}"]`)) {
     el.classList.remove('has-img');
@@ -405,7 +438,8 @@ function openCoverSheet(item, state = {}) {
     b.onclick = async () => {
       const c = state.candidates[Number(b.dataset.cand)];
       try {
-        await setManualCover(item, await imageLoader(c.url, item));
+        await setManualCover(item, await imageLoader(c.url, item), c.ref ? { id: c.ref, source: c.source } : null);
+        await store.clearDetails(item.id); detCache.set(item.id, null); detailsQueue.enqueue([item], { first: true });
         close();
         toast('Carátula cambiada');
       } catch { openCoverSheet(item, { candidates: state.candidates, message: 'No se pudo descargar esa imagen.' }); }

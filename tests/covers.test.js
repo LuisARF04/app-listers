@@ -417,7 +417,7 @@ test('Wikidata: icono o logo del programa desde Commons, tamaño 256', async () 
     [W + 'action=wbgetentities&ids=Q698&props=claims&format=json&origin=*']: res({ entities: { Q698: { claims: { P154: [{ mainsnak: { datavalue: { value: 'Firefox logo, 2019.svg' } } }] } } } }),
   });
   assert.deepEqual(await findCoverUrl(it('programas', 'program', 'Firefox Setup 138.0.1'), f),
-    { url: 'https://commons.wikimedia.org/wiki/Special:FilePath/Firefox_logo%2C_2019.svg?width=256', source: 'wikidata' });
+    { url: 'https://commons.wikimedia.org/wiki/Special:FilePath/Firefox_logo%2C_2019.svg?width=256', source: 'wikidata', ref: 'Q698' });
 });
 
 test('EcuRed: busca la telenovela y toma su imagen', async () => {
@@ -434,4 +434,13 @@ test('año estricto en series de una sola temporada (otra novela homónima de ot
   const f = fake({ 'https://api.tvmaze.com/search/shows?q=Los%20Hijos%20de%20Pandora': res([{ show: { name: 'Los hijos de Pandora', premiered: '1998-01-01', image: { original: 'VIEJA' } } }]) });
   const got = await findCoverUrl(it('novelas', 'series', 'Los Hijos de Pandora', 2022), f);
   assert.notEqual(got?.url, 'VIEJA');
+});
+
+test('la carátula guarda la referencia del resultado (para que la ficha salga del mismo título)', async () => {
+  const store = createStore(memoryAdapter());
+  const f = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { id: 42, name: 'Loki', image: { original: 'U' } } }]) });
+  const q = createCoverQueue(opts(f, store));
+  q.enqueue([it('marvel', 'series', 'Loki')]);
+  await q.idle();
+  assert.equal((await store.getCover('marvel:Loki:')).ref, 42);
 });

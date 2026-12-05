@@ -166,3 +166,17 @@ main{padding:0 16px}
 /* Programas: el logo se ve entero, centrado sobre su color */
 .poster[data-cover^="programas:"] .art{background-size:62%;background-repeat:no-repeat;background-position:center}
 .crow .poster[data-cover^="programas:"] .art,.sthumb[data-cover^="programas:"] .art{background-size:78%}
+
+/* Ficha con datos */
+.info{margin:4px 0 8px}
+.syn{margin:0 0 4px;font-size:14.5px;line-height:1.55;white-space:pre-line}
+.syn.clamp{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.link{border:0;background:none;padding:0;color:var(--acc);font:inherit;font-size:13.5px;font-weight:500;cursor:pointer}
+.genres{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.dl{margin:8px 0;background:var(--surface);border-radius:var(--r);padding:2px 14px}
+.dl div{display:flex;gap:12px;padding:10px 0;font-size:14px}
+.dl div+div{border-top:1px solid var(--line)}
+.dl dt{flex:none;width:104px;color:var(--mute)}
+.dl dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.dl a{color:var(--acc)}
+.src{font-size:12.5px;color:var(--mute);margin:6px 0 10px}

@@ -10,7 +10,7 @@ const httpError = (status) => Object.assign(new Error(`http-${status}`), { statu
 // Wikimedia rechaza peticiones sin identificar (las del teléfono salen así): se manda Api-User-Agent.
 const WIKI_HEADERS = { headers: { 'Api-User-Agent': 'Lister/1.0 (catalogo personal; Android)' } };
 
-async function req(fetcher, url, opts) {
+export async function req(fetcher, url, opts) {
   if (!opts && url.includes('wikipedia.org/')) opts = WIKI_HEADERS;
   const r = await (opts ? fetcher(url, opts) : fetcher(url));
   if (r.status === 404) return null;
@@ -48,14 +48,14 @@ export function programSearchName(title) {
 const SOURCES = {
   async anilist(item, fetcher) {
     const body = JSON.stringify({
-      query: 'query($s:String){Page(perPage:5){media(search:$s,type:ANIME){title{romaji english}startDate{year}coverImage{extraLarge large}}}}',
+      query: 'query($s:String){Page(perPage:5){media(search:$s,type:ANIME){id title{romaji english}startDate{year}coverImage{extraLarge large}}}}',
       variables: { s: item.title },
     });
     const j = await req(fetcher, 'https://graphql.anilist.co', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body,
     });
     return (j?.data?.Page?.media ?? [])
-      .map((m) => ({ title: m.title?.english ?? m.title?.romaji, alt: [m.title?.romaji], year: m.startDate?.year ?? null, url: m.coverImage?.extraLarge ?? m.coverImage?.large, source: 'anilist' }))
+      .map((m) => ({ ref: m.id ?? undefined, title: m.title?.english ?? m.title?.romaji, alt: [m.title?.romaji], year: m.startDate?.year ?? null, url: m.coverImage?.extraLarge ?? m.coverImage?.large, source: 'anilist' }))
       .filter((c) => c.url);
   },
   async kitsu(item, fetcher) {
@@ -94,7 +94,7 @@ const SOURCES = {
     for (const h of hits) {
       const c = ent?.entities?.[h.id]?.claims ?? {};
       const file = (c.P2910 ?? c.P154 ?? [])[0]?.mainsnak?.datavalue?.value;
-      if (file) out.push({ title: h.label, year: null, url: `https://commons.wikimedia.org/wiki/Special:FilePath/${q(file.replace(/ /g, '_'))}?width=256`, source: 'wikidata' });
+      if (file) out.push({ ref: h.id, title: h.label, year: null, url: `https://commons.wikimedia.org/wiki/Special:FilePath/${q(file.replace(/ /g, '_'))}?width=256`, source: 'wikidata' });
     }
     return out;
   },
@@ -119,7 +119,7 @@ const SOURCES = {
   async tvmaze(item, fetcher) {
     const j = await req(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
     return (j ?? [])
-      .map((r) => ({ title: r.show?.name, year: yearOf(r.show?.premiered), url: r.show?.image?.original, source: 'tvmaze' }))
+      .map((r) => ({ ref: r.show?.id ?? undefined, title: r.show?.name, year: yearOf(r.show?.premiered), url: r.show?.image?.original, source: 'tvmaze' }))
       .filter((c) => c.url);
   },
   async 'itunes-tv'(item, fetcher) {
@@ -234,7 +234,7 @@ export async function findCoverUrl(item, fetcher, { skip, onResult } = {}) {
     const hit = pick(list, item);
     if (hit) {
       onResult?.(name, 'ok');
-      return { url: hit.url, source: name };
+      return hit.ref ? { url: hit.url, source: name, ref: hit.ref } : { url: hit.url, source: name };
     }
     onResult?.(name, 'empty');
   }
@@ -262,7 +262,8 @@ export async function searchCandidates(item, fetcher) {
     try { all.push(...(await SOURCES[name](item, fetcher, 5))); } catch { /* esa fuente no responde */ }
   }
   const seen = new Set();
-  return all.filter((c) => (seen.has(c.url) ? false : seen.add(c.url)));
+  return all.filter((c) => (seen.has(c.url) ? false : seen.add(c.url)))
+    .map(({ ref, ...c }) => (ref === undefined ? c : { ...c, ref }));
 }
 
 // Espacia las peticiones al mismo servidor (límites de uso de cada API).
@@ -356,7 +357,7 @@ export function createCoverQueue({
     } catch { return; } // sin red o límite repetido: se reintenta en otra ocasión
     let cover;
     if (r.found) {
-      try { cover = { blob: await imageLoader(r.found.url, item), source: r.found.source }; }
+      try { cover = { blob: await imageLoader(r.found.url, item), source: r.found.source, ...(r.found.ref ? { ref: r.found.ref } : {}) }; }
       catch { return; } // imagen rota: no se guarda nada
     } else {
       cover = r.errored ? { blob: null, source: 'none', retryAfter: Date.now() + 6 * 3600 * 1000 } : { blob: null, source: 'none' };

@@ -1,5 +1,6 @@
 // Vistas: devuelven HTML (texto). Todo texto de los listados pasa por esc().
 import { generatedCover } from './cover-art.js';
+import { seasonEpisodes } from './details.js';
 
 export const COLLECTIONS = [
   { key: 'animes', name: 'Animes', hue: 18, icon: 'tv' },
@@ -184,7 +185,8 @@ export function seasonTitle(s) {
 export const mediaText = (m) => [m?.qualities?.join(' / '), m?.audio?.length ? `Audio ${m.audio.join(' e ')}` : ''].filter(Boolean).join(' · ');
 export const seasonCoverId = (it, s) => `${it.id}#s${s.number ?? 0}`;
 
-function seasonHtml(s, it, idx = 0, w = null) {
+function seasonHtml(s, it, idx = 0, w = null, det = null) {
+  const epi = seasonEpisodes(it, s, det);
   const done = !!(w?.seen || w?.seasons?.includes(idx));
   const g = generatedCover(it.title, it.kind);
   const showThumb = it.kind === 'series' && it.seasons.length > 1 && s.number != null;
@@ -194,11 +196,29 @@ function seasonHtml(s, it, idx = 0, w = null) {
   return `<section class="season${showThumb ? ' withthumb' : ''}" data-season>${thumb}<div class="sbody">
     <div class="shead"><h3>${esc(seasonTitle(s))}</h3>
       ${it.seasons.length > 1 ? `<button class="tick${done ? ' on' : ''}" data-sseen="${idx}" aria-pressed="${done}" aria-label="Marcar ${esc(seasonTitle(s))} como vista">${icon('check')}</button>` : ''}</div>
-    <div class="meta"><span>${plural(s.episodes, 'episodio', 'episodios')}</span><span>${fmtBytes(s.bytes)}</span>
-      ${s.airing ? '<span class="pill warn">en emisión</span>' : s.emptyFiles ? `<span class="pill warn">${fmtN(s.emptyFiles)} sin descargar</span>` : s.episodes ? '<span class="pill">completa</span>' : ''}</div>
+    <div class="meta"><span>${epi ? `${fmtN(epi.have)} de ${fmtN(epi.total)} episodios` : plural(s.episodes, 'episodio', 'episodios')}</span><span>${fmtBytes(s.bytes)}</span>
+      ${s.airing ? '<span class="pill warn">en emisión</span>' : s.emptyFiles ? `<span class="pill warn">${fmtN(s.emptyFiles)} sin descargar</span>`
+        : epi?.missing?.length ? `<span class="pill warn">faltan ${esc(epi.missing.join(', '))}</span>`
+        : epi && !epi.missing && epi.have < epi.total ? '<span class="pill warn">incompleta</span>'
+        : s.episodes ? '<span class="pill">completa</span>' : ''}</div>
     ${media ? `<div class="meta"><span>${esc(media)}</span></div>` : ''}
     ${s.ranges.length ? `<div class="ranges" aria-label="Episodios">${s.ranges.map((r) => `<span class="range">${esc(r)}</span>`).join('')}</div>` : ''}
   </div></section>`;
+}
+
+function infoHtml(d) {
+  if (d === undefined) return '';
+  if (!d) return '<p class="src">Los datos de este título se descargan solos cuando hay conexión. <button class="link" id="det-refresh">Buscar ahora</button></p>';
+  if (d.empty) return '<p class="src">No se encontraron datos de este título. <button class="link" id="det-refresh">Volver a buscar</button></p>';
+  const long = (d.synopsis ?? '').length > 260;
+  const val = (v) => (/^https?:\/\//.test(v) ? `<a href="${esc(v)}" data-ext>${esc(v.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : esc(v));
+  const rows = [...d.facts, ...(d.score ? [['Puntuación', `${d.score.toFixed(1).replace('.', ',')} de 10`]] : [])];
+  return `<section class="info">
+    ${d.synopsis ? `<p class="syn${long ? ' clamp' : ''}" id="syn" lang="${d.synopsisLang}">${esc(d.synopsis)}</p>${long ? '<button class="link" id="syn-more">Leer más</button>' : ''}` : ''}
+    ${d.genres.length ? `<div class="genres">${d.genres.map((g) => `<span class="pill">${esc(g)}</span>`).join('')}</div>` : ''}
+    ${rows.length ? `<dl class="dl">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${val(v)}</dd></div>`).join('')}</dl>` : ''}
+    <p class="src">Datos de ${esc(d.sources.join(', '))}${d.synopsisLang === 'en' ? ' · sinopsis en inglés' : ''} · <button class="link" id="det-refresh">Actualizar</button></p>
+  </section>`;
 }
 
 export function itemView(it, backHref, o = {}) {
@@ -222,7 +242,8 @@ export function itemView(it, backHref, o = {}) {
       <button class="btn ghost" id="cover-change">Cambiar carátula</button>
     </div>
     ${p.total > 1 ? `<div class="prog"><span>${p.done} de ${p.total} temporadas vistas</span><span class="updbar"><i style="width:${Math.round((p.done / p.total) * 100)}%"></i></span></div>` : ''}
-    ${det}${it.seasons.map((x, i) => seasonHtml(x, it, i, w)).join('')}</main>`;
+    ${infoHtml(o.details)}
+    ${det}${it.seasons.map((x, i) => seasonHtml(x, it, i, w, o.details)).join('')}</main>`;
 }
 
 export function coverSheet({ canSearch, candidates, message }) {
@@ -282,6 +303,7 @@ export function settingsView({ theme, collections, progress, coverCounts, versio
     <div class="group">
       <div class="row"><div>Estado<small id="cover-progress">${covers}</small></div>
         <a class="btn ghost" href="#/ajustes/caratulas" id="covers-link">Ver cuáles</a></div>
+      <div class="row"><div>Fichas<small id="det-progress">Calculando…</small></div></div>
       <div class="row col"><div>Fuentes<small>Comprueba qué servicios responden desde tu conexión.</small>
         <div id="sources-result" class="srcs">${healthHtml(health)}</div></div>
         <button class="btn ghost" id="sources-test">Probar conexión</button></div>

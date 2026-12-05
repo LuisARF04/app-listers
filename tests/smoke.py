@@ -21,7 +21,10 @@ window.__cover = { intervalMs: 0, version: '1.0.1', fetcher: async function (url
     : url.includes('kitsu') ? { data: [{ attributes: { canonicalTitle: T, posterImage: { large: 'https://img/x.png' } } }] }
     : url.includes('itunes') ? { results: [{ collectionName: T, trackName: T, artworkUrl100: 'https://img/100x100bb.jpg' }] }
     : url.includes('jikan') ? { data: [{ title: T, images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
+    : url.includes('tvmaze') && url.includes('singlesearch') ? { name: T, summary: '<p>Plot of the show.</p>', genres: ['Drama'], status: 'Ended', network: { name: 'The CW' },
+        _embedded: { seasons: [{ number: 1, image: { original: 'https://img/x.png' } }], episodes: Array.from({ length: 23 }, (_, i) => ({ season: 1, number: i + 1 })) } }
     : url.includes('tvmaze') ? [{ show: { name: T, image: { original: 'https://img/x.png' } } }]
+    : url.includes('/page/summary/') ? { type: 'standard', title: decodeURIComponent(url.split('/summary/')[1]).replace(/_/g, ' '), description: 'film TV series video game software', extract: 'Sinopsis de prueba.', originalimage: { source: 'https://img/x.png' } }
     : { originalimage: { source: 'https://img/x.png' }, title: T };
   return { ok: true, status: 200, json: async () => body, blob: async () => new Blob([png], { type: 'image/png' }) };
 } };
@@ -113,6 +116,9 @@ try:
             page.click("[data-card]:has-text('Arrow')")
             page.wait_for_selector(".sthumb", timeout=10000)
             page.wait_for_function("document.querySelector('.sthumb.has-img')", timeout=20000)
+            page.wait_for_selector(".info .syn", timeout=20000)
+            check(page.locator(".dl", has_text="The CW").count() == 1, "la ficha muestra la cadena")
+            check(page.locator("text=23 de 23 episodios").count() >= 1, "la temporada compara episodios con el total real")
             page.screenshot(path=str(SHOTS / f"{theme}-loki.png"))
 
             if theme == "dark":

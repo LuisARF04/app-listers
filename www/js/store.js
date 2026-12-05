@@ -87,6 +87,10 @@ export function createStore(kv) {
     async setTheme(t) {
       await kv.set('theme', t);
     },
+    async setDetails(id, d) { await kv.set(`det:${id}`, d); },
+    async getDetails(id) { return (await kv.get(`det:${id}`)) ?? null; },
+    async clearDetails(id) { await kv.del(`det:${id}`); },
+    async countDetails() { return (await kv.keys()).filter((k) => k.startsWith('det:')).length; },
     async getWatch() { return (await kv.get('watch')) ?? {}; },
     async setWatch(w) { await kv.set('watch', w); },
     async getFavs() { return (await kv.get('favs')) ?? []; },
