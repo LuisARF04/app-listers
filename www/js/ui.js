@@ -51,20 +51,21 @@ export function chooserSheet() {
     <button class="btn ghost" data-pick="">Cancelar</button></div></div>`;
 }
 
-export function homeView(collections) {
-  const tiles = COLLECTIONS.map((c) => {
-    const col = collections[c.key];
-    const items = col?.items ?? [];
-    const files = items.reduce((s, i) => s + i.files, 0);
-    const bytes = items.reduce((s, i) => s + i.bytes, 0);
-    return `<a class="tile" data-tile href="#/c/${c.key}" style="--h:${c.hue}">
-      <span class="ghost">${icon(c.icon)}</span>
-      <h2>${esc(c.name)}</h2>
-      <p>${plural(items.length, 'título', 'títulos')}<br>${plural(files, 'archivo', 'archivos')} · ${fmtBytes(bytes)}</p>
-    </a>`;
+export function homeView(collections, { intro = false } = {}) {
+  let titles = 0, files = 0, bytes = 0;
+  const rows = COLLECTIONS.map((c, i) => {
+    const items = collections[c.key]?.items ?? [];
+    const f = items.reduce((s, it) => s + it.files, 0);
+    const b = items.reduce((s, it) => s + it.bytes, 0);
+    titles += items.length; files += f; bytes += b;
+    return `<a class="hrow" data-tile href="#/c/${c.key}" style="--h:${c.hue};--i:${i}">
+      <span class="hname">${esc(c.name)}</span>
+      <span class="hmeta">${plural(items.length, 'título', 'títulos')}<br>${fmtBytes(b)}</span></a>`;
   }).join('');
-  return `${bar({ title: 'Mi Catálogo', settings: true })}<main><p class="lede">Lo que hay en tus discos.</p><div class="tiles">${tiles}</div>
-    <p style="margin-top:20px">${loadButton()}</p></main>`;
+  return `${bar({ title: 'Lister', settings: true })}<main class="${intro ? 'intro' : ''}">
+    <p class="lede">${plural(titles, 'título', 'títulos')} · ${plural(files, 'archivo', 'archivos')} · ${fmtBytes(bytes)}</p>
+    <nav class="hrows">${rows}</nav>
+    <p class="foot">${loadButton('btn ghost')}</p></main>`;
 }
 
 function subline(it) {
@@ -77,12 +78,13 @@ function subline(it) {
   return bits.join(' · ');
 }
 
+const posterInner = (g) => `<span class="art"></span><span class="init">${esc(g.initials)}</span>${icon(g.icon)}`;
+
 export function posterHtml(it) {
   const g = generatedCover(it.title, it.kind);
-  const badge = it.status === 'empty' ? '<span class="badge">sin descargar</span>'
-    : it.status === 'partial' ? '<span class="badge soft">incompleto</span>' : '';
-  return `<div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">
-    <span class="init">${esc(g.initials)}</span>${icon(g.icon)}${badge}</div>`;
+  const badge = it.status === 'empty' ? '<span class="badge empty">sin descargar</span>'
+    : it.status === 'partial' ? '<span class="badge">incompleto</span>' : '';
+  return `<div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">${posterInner(g)}${badge}</div>`;
 }
 
 export function cardHtml(it) {
@@ -129,12 +131,11 @@ export function itemView(it, backHref) {
   const det = it.details
     ? `<div class="kv"><div><b>${it.details.base}</b><span>base</span></div><div><b>${it.details.updates}</b><span>actualizaciones</span></div><div><b>${it.details.dlc}</b><span>DLC</span></div></div>
        ${it.details.latestVersion ? `<p class="lede">Última versión: v${esc(it.details.latestVersion)}</p>` : ''}` : '';
-  const seasons = it.seasons.map(seasonHtml).join('');
   return `${bar({ title: it.title, back: backHref })}<main>
-    <div class="hero"><div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}"><span class="init">${esc(g.initials)}</span>${icon(g.icon)}</div>
+    <div class="hero"><div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">${posterInner(g)}</div>
       <div><h2>${esc(it.title)}</h2><div class="facts">${facts}</div><p>${status}</p></div></div>
     <p><button class="btn ghost" id="cover-change">Cambiar carátula</button></p>
-    ${det}${seasons}</main>`;
+    ${det}${it.seasons.map(seasonHtml).join('')}</main>`;
 }
 
 export function coverSheet({ canSearch, candidates, message }) {
@@ -153,7 +154,23 @@ export function coverSheet({ canSearch, candidates, message }) {
     <button class="btn ghost" id="cover-close">Cerrar</button></div></div>`;
 }
 
-export function settingsView({ theme, collections, progress, coverCounts, version, tmdbKey }) {
+export const SOURCE_LABELS = {
+  anilist: 'AniList', kitsu: 'Kitsu', jikan: 'Jikan', tvmaze: 'TVMaze',
+  'itunes-tv': 'Apple series', 'itunes-movie': 'Apple películas', wikipedia: 'Wikipedia',
+};
+
+export function sourcesResultHtml(list) {
+  return list.map((r) => `<span class="srcline ${r.ok ? 'ok' : 'bad'}">${r.ok ? '✓' : '✗'} ${esc(SOURCE_LABELS[r.source] ?? r.source)}
+    <small>${r.ok ? `${r.ms} ms` : esc(r.error ?? 'sin respuesta')}</small></span>`).join('');
+}
+
+function healthHtml(health = {}) {
+  const lines = Object.entries(health).map(([n, h]) =>
+    `<span class="srcline">${esc(SOURCE_LABELS[n] ?? n)} <small>${h.ok} con carátula · ${h.empty} sin coincidencia · ${h.error} fallos</small></span>`);
+  return lines.join('');
+}
+
+export function settingsView({ theme, collections, progress, coverCounts, version, health }) {
   const rows = COLLECTIONS.map((c) => {
     const m = collections[c.key]?.meta;
     const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -169,9 +186,9 @@ export function settingsView({ theme, collections, progress, coverCounts, versio
       ${loadButton()}</div>
     <div class="row"><div>Carátulas<small id="cover-progress">${covers}</small></div>
       <a class="btn ghost" href="#/ajustes/caratulas" id="covers-link">Ver cuáles</a></div>
-    <div class="row keyrow"><div>Clave de TMDB<small>${tmdbKey ? 'Guardada. Carátulas de Marvel, DC y novelas desde TMDB.' : 'Pégala aquí para mejores carátulas de Marvel, DC y novelas. En themoviedb.org: Ajustes → API → «Clave de API».'}</small>
-      <input id="tmdb-key" class="field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${tmdbKey ? 'Pega otra para cambiarla' : 'Clave de API'}" aria-label="Clave de TMDB"></div>
-      <button class="btn ghost" id="tmdb-save">${tmdbKey ? 'Cambiar' : 'Guardar'}</button></div>
+    <div class="row col"><div>Fuentes de carátulas<small>Comprueba qué servicios responden desde tu conexión.</small>
+      <div id="sources-result" class="srcs">${healthHtml(health)}</div></div>
+      <button class="btn ghost" id="sources-test">Probar conexión</button></div>
     <div class="row"><div>Actualizar la app<small id="version-line">${version ? `Versión instalada: ${esc(version)}` : 'Versión de navegador'}</small>
       <small id="update-result"></small></div>
       <button class="btn ghost" id="update-check">Buscar actualización</button></div>
@@ -195,10 +212,13 @@ export function coversView({ rows, filter }) {
   const tabs = [['', 'Todos', rows.length], ['con', 'Con carátula', con], ['sin', 'Sin carátula', rows.length - con]];
   const shown = rows.filter((r) => (filter === 'con' ? isCon(r) : filter === 'sin' ? !isCon(r) : true));
   const list = shown.length
-    ? shown.map((r) => `<a class="crow" href="#/i/${encodeURIComponent(r.item.id)}" data-crow>
-        <div class="poster" data-cover="${esc(r.item.id)}" style="--h:${generatedCover(r.item.title, r.item.kind).hue}"><span class="init">${esc(generatedCover(r.item.title, r.item.kind).initials)}</span></div>
+    ? shown.map((r) => {
+      const g = generatedCover(r.item.title, r.item.kind);
+      return `<a class="crow" href="#/i/${encodeURIComponent(r.item.id)}" data-crow>
+        <div class="poster" data-cover="${esc(r.item.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(g.initials)}</span></div>
         <div class="ctext"><b>${esc(r.item.title)}</b><small>${esc(r.collectionName)}</small></div>
-        <span class="pill${isCon(r) ? '' : ' warn'}">${COVER_LABELS[r.state]}</span></a>`).join('')
+        <span class="pill${isCon(r) ? '' : ' warn'}">${COVER_LABELS[r.state]}</span></a>`;
+    }).join('')
     : '<p class="empty">Nada en esta lista.</p>';
   return `${bar({ title: 'Carátulas', back: '#/ajustes' })}<main>
     <nav class="tabs" aria-label="Filtrar">${tabs.map(([f, label, n]) =>

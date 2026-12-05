@@ -11,14 +11,18 @@ srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "-d", st
 time.sleep(1)
 errors, fails = [], []
 # Fetcher falso para las carátulas: siempre devuelve una imagen de 1x1 píxel.
-FAKE = """
-window.__cover = { intervalMs: 0, version: '1.0.1', fetcher: async (url) => {
+FAKE = r"""
+window.__cover = { intervalMs: 0, version: '1.0.1', fetcher: async function (url) {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
-  const body = url.includes('themoviedb') ? { results: [{ poster_path: '/p.png', title: 'T' }] }
-    : url.includes('api.github.com') ? { tag_name: 'v9.9.9', assets: [{ name: 'Lister.apk', browser_download_url: 'https://x/Lister.apk' }] }
-    : url.includes('jikan') ? { data: [{ images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
-    : url.includes('tvmaze') ? [{ show: { name: 'X', image: { original: 'https://img/x.png' } } }]
-    : { originalimage: { source: 'https://img/x.png' } };
+  const term = decodeURIComponent((url.match(/(?:term|text\]|q|search)=([^&]+)/) || [])[1] || '').replace(/\+/g, ' ');
+  const T = term || 'T';
+  const body = url.includes('api.github.com') ? { tag_name: 'v9.9.9', assets: [{ name: 'Lister.apk', browser_download_url: 'https://x/Lister.apk' }] }
+    : url.includes('anilist') ? { data: { Page: { media: [{ title: { english: JSON.parse(arguments[1].body).variables.s }, startDate: { year: 2000 }, coverImage: { large: 'https://img/x.png' } }] } } }
+    : url.includes('kitsu') ? { data: [{ attributes: { canonicalTitle: T, posterImage: { large: 'https://img/x.png' } } }] }
+    : url.includes('itunes') ? { results: [{ collectionName: T, trackName: T, artworkUrl100: 'https://img/100x100bb.jpg' }] }
+    : url.includes('jikan') ? { data: [{ title: T, images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
+    : url.includes('tvmaze') ? [{ show: { name: T, image: { original: 'https://img/x.png' } } }]
+    : { originalimage: { source: 'https://img/x.png' }, title: T };
   return { ok: true, status: 200, json: async () => body, blob: async () => new Blob([png], { type: 'image/png' }) };
 } };
 """
@@ -51,6 +55,10 @@ try:
             page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
             page.wait_for_selector("[data-card]")
             check(page.locator("[data-card]", has_text="Iron-Man").count() >= 1, "Marvel muestra Iron-Man")
+            try:
+                page.wait_for_selector(".poster.has-img", timeout=20000)
+            except Exception:
+                check(False, "ninguna carátula llegó a pintarse en Marvel")
             page.screenshot(path=str(SHOTS / f"{theme}-marvel.png"))
             page.fill("#q", "loki")
             page.wait_for_timeout(200)
@@ -102,13 +110,12 @@ try:
             page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
             page.wait_for_selector("#theme")
             page.screenshot(path=str(SHOTS / f"{theme}-ajustes.png"))
-            if theme == "dark":
-                page.fill("#tmdb-key", "K")
-                page.click("#tmdb-save")
-                page.wait_for_selector("text=Clave guardada")
-                page.wait_for_function("window.__ctx.store.getCover('marvel:iron-man:2008').then(c => c && c.source === 'tmdb')", timeout=15000)
-                check(page.evaluate("window.__ctx.store.getTmdbKey()") == "K", "la clave de TMDB queda guardada en el teléfono")
-                page.wait_for_selector("#update-check")
+            page.wait_for_selector("#sources-test")
+            page.click("#sources-test")
+            page.wait_for_selector(".srcline.ok", timeout=20000)
+            check(page.locator(".srcline.ok").count() >= 5, "Probar conexión lista las fuentes que responden")
+            page.wait_for_function("document.querySelectorAll('.poster.has-img').length >= 0")
+            page.wait_for_selector("#update-check")
             page.click("#update-check")
             page.wait_for_selector("#update-install")
             check("9.9.9" in page.inner_text("#update-result"), "Ajustes anuncia la versión nueva")

@@ -1,109 +1,189 @@
-// Carátulas desde fuentes sin llave: Jikan (anime), TVMaze (series, novelas), Wikipedia (películas).
+// Carátulas desde fuentes gratuitas y sin cuenta, con varias alternativas por tipo de título.
+// Cada fuente devuelve candidatos {title, year, url, source}. Si una falla (bloqueo, sin red),
+// se pasa a la siguiente; las que fallan seguido se saltan un rato.
 
-export function coverSourceFor(item) {
-  if (item.kind === 'series') return item.collection === 'animes' ? 'jikan' : 'tvmaze';
-  if (item.kind === 'movie') return 'wikipedia';
-  return null;
+const q = encodeURIComponent;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const httpError = (status) => Object.assign(new Error(`http-${status}`), { status });
+
+// 404 = "no existe" (normal en Wikipedia); cualquier otro error HTTP es un fallo de la fuente.
+async function req(fetcher, url, opts) {
+  const r = await (opts ? fetcher(url, opts) : fetcher(url));
+  if (r.status === 404) return null;
+  if (!r.ok) throw httpError(r.status);
+  return r.json();
 }
 
-const rateLimited = () => Object.assign(new Error('429'), { status: 429 });
-const getJson = async (fetcher, url, options) => {
-  const r = await (options ? fetcher(url, options) : fetcher(url));
-  if (r.status === 429) throw rateLimited();
-  return r.ok ? r.json() : null;
-};
-const q = (s) => encodeURIComponent(s);
-const wikiName = (s) => q(s.trim().replace(/[\s-]+/g, '_'));
-
-const TMDB = 'https://api.themoviedb.org/3';
-const TMDB_IMG = 'https://image.tmdb.org/t/p/w500';
-
-export const tmdbEligible = (item) =>
-  ['marvel', 'dc', 'novelas'].includes(item.collection) && (item.kind === 'movie' || item.kind === 'series');
-
-// Las claves v3 van en la URL; el "token de acceso" v4 (empieza por eyJ) va en la cabecera.
-const tmdbGet = (fetcher, path, key) =>
-  key.startsWith('eyJ')
-    ? getJson(fetcher, TMDB + path, { headers: { Authorization: `Bearer ${key}` } })
-    : getJson(fetcher, `${TMDB}${path}${path.includes('?') ? '&' : '?'}api_key=${q(key)}`);
-
-export async function checkTmdbKey(key, fetcher) {
-  try {
-    const r = key.startsWith('eyJ')
-      ? await fetcher(`${TMDB}/configuration`, { headers: { Authorization: `Bearer ${key}` } })
-      : await fetcher(`${TMDB}/configuration?api_key=${q(key)}`);
-    return r.ok;
-  } catch { return null; }
-}
-
-async function tmdbResults(item, fetcher, key) {
-  const kind = item.kind === 'movie' ? 'movie' : 'tv';
-  const base = `/search/${kind}?query=${q(item.title)}`;
-  if (kind === 'movie' && item.year) {
-    const withYear = await tmdbGet(fetcher, `${base}&year=${item.year}`, key);
-    if (withYear?.results?.some((r) => r.poster_path)) return withYear.results;
-  }
-  return (await tmdbGet(fetcher, base, key))?.results ?? [];
-}
-
+const yearOf = (d) => (d ? Number(String(d).slice(0, 4)) || null : null);
+const big = (u) => u.replace(/\d+x\d+bb/, '600x600bb');
 const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
 
-export async function findCoverUrl(item, fetcher, { tmdbKey } = {}) {
-  const source = coverSourceFor(item);
-  if (!source) return null;
-  if (tmdbKey && tmdbEligible(item)) {
-    const hit = (await tmdbResults(item, fetcher, tmdbKey)).find((r) => r.poster_path);
-    if (hit) return { url: TMDB_IMG + hit.poster_path, source: 'tmdb' };
+const SOURCES = {
+  async anilist(item, fetcher) {
+    const body = JSON.stringify({
+      query: 'query($s:String){Page(perPage:5){media(search:$s,type:ANIME){title{romaji english}startDate{year}coverImage{extraLarge large}}}}',
+      variables: { s: item.title },
+    });
+    const j = await req(fetcher, 'https://graphql.anilist.co', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body,
+    });
+    return (j?.data?.Page?.media ?? [])
+      .map((m) => ({ title: m.title?.english ?? m.title?.romaji, year: m.startDate?.year ?? null, url: m.coverImage?.extraLarge ?? m.coverImage?.large, source: 'anilist' }))
+      .filter((c) => c.url);
+  },
+  async kitsu(item, fetcher) {
+    const j = await req(fetcher, `https://kitsu.io/api/edge/anime?filter[text]=${q(item.title)}&page[limit]=5`);
+    return (j?.data ?? [])
+      .map((d) => ({ title: d.attributes?.canonicalTitle, year: yearOf(d.attributes?.startDate), url: d.attributes?.posterImage?.large ?? d.attributes?.posterImage?.original, source: 'kitsu' }))
+      .filter((c) => c.url);
+  },
+  async jikan(item, fetcher) {
+    const j = await req(fetcher, `https://api.jikan.moe/v4/anime?q=${q(item.title)}&limit=5`);
+    return (j?.data ?? [])
+      .map((d) => ({ title: d.title, year: d.aired?.prop?.from?.year ?? null, url: d.images?.jpg?.large_image_url, source: 'jikan' }))
+      .filter((c) => c.url);
+  },
+  async tvmaze(item, fetcher) {
+    const j = await req(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
+    return (j ?? [])
+      .map((r) => ({ title: r.show?.name, year: yearOf(r.show?.premiered), url: r.show?.image?.original, source: 'tvmaze' }))
+      .filter((c) => c.url);
+  },
+  async 'itunes-tv'(item, fetcher) {
+    const j = await req(fetcher, `https://itunes.apple.com/search?term=${q(item.title)}&media=tvShow&entity=tvSeason&limit=5`);
+    return (j?.results ?? [])
+      .map((r) => ({ title: r.collectionName, year: yearOf(r.releaseDate), url: r.artworkUrl100 && big(r.artworkUrl100), source: 'itunes-tv' }))
+      .filter((c) => c.url);
+  },
+  async 'itunes-movie'(item, fetcher) {
+    const j = await req(fetcher, `https://itunes.apple.com/search?term=${q(item.title)}&media=movie&entity=movie&limit=5`);
+    return (j?.results ?? [])
+      .map((r) => ({ title: r.trackName, year: yearOf(r.releaseDate), url: r.artworkUrl100 && big(r.artworkUrl100), source: 'itunes-movie' }))
+      .filter((c) => c.url);
+  },
+  async wikipedia(item, fetcher, limit = 5) {
+    const t = item.title.trim();
+    const n = t.replace(/[\s-]+/g, '_');
+    const plain = t.replace(/\s+/g, '_');
+    const anime = item.collection === 'animes';
+    const names = {
+      movie: [item.year && `${n}_(${item.year}_film)`, `${n}_(film)`, plain],
+      series: anime ? [`${n}_(anime)`, `${n}_(TV_series)`, plain] : [`${n}_(TV_series)`, plain],
+      game: [`${n}_(video_game)`, plain],
+      program: [plain, `${n}_(software)`],
+    }[item.kind]?.filter(Boolean) ?? [];
+    const suffix = { movie: ' film', series: anime ? ' anime' : ' TV series', game: ' video game', program: ' software' }[item.kind] ?? '';
+    const out = [];
+    const tryName = async (name) => {
+      const j = await req(fetcher, WIKI + (name.includes('%') ? name : q(name).replace(/%28/g, '(').replace(/%29/g, ')')));
+      const url = j?.originalimage?.source ?? j?.thumbnail?.source;
+      if (url && j.type !== 'disambiguation') out.push({ title: j.title ?? name, year: null, url, source: 'wikipedia' });
+    };
+    for (const name of names) {
+      if (out.length >= limit) break;
+      await tryName(name);
+    }
+    if (!out.length) {
+      const s = await req(fetcher, `https://en.wikipedia.org/w/rest.php/v1/search/title?q=${q(t + suffix)}&limit=3`);
+      for (const p of s?.pages ?? []) {
+        if (out.length >= limit) break;
+        if (p.key) await tryName(p.key);
+      }
+    }
+    return out;
+  },
+};
+
+export const SOURCE_NAMES = Object.keys(SOURCES);
+
+export function coverSourcesFor(item) {
+  if (item.kind === 'series') {
+    return item.collection === 'animes' ? ['anilist', 'kitsu', 'jikan', 'wikipedia'] : ['tvmaze', 'itunes-tv', 'wikipedia'];
   }
-  if (source === 'jikan') {
-    const j = await getJson(fetcher, `https://api.jikan.moe/v4/anime?q=${q(item.title)}&limit=5`);
-    const url = j?.data?.[0]?.images?.jpg?.large_image_url;
-    return url ? { url, source } : null;
+  if (item.kind === 'movie') return ['itunes-movie', 'wikipedia'];
+  if (item.kind === 'game' || item.kind === 'program') return ['wikipedia'];
+  return [];
+}
+
+export const coverSourceFor = (item) => coverSourcesFor(item)[0] ?? null;
+
+function pick(list, item) {
+  if (!list.length) return null;
+  return (item.year && list.find((c) => c.year === item.year)) || list[0];
+}
+
+export async function findCoverUrl(item, fetcher, { skip, onResult } = {}) {
+  const chain = coverSourcesFor(item);
+  if (!chain.length) return null;
+  let answered = false;
+  for (const name of chain) {
+    if (skip?.(name)) continue;
+    let list;
+    try {
+      list = await SOURCES[name](item, fetcher, 1);
+    } catch (e) {
+      if (e.status === 429) throw e;
+      onResult?.(name, 'error', e);
+      continue;
+    }
+    answered = true;
+    const hit = pick(list, item);
+    if (hit) {
+      onResult?.(name, 'ok');
+      return { url: hit.url, source: name };
+    }
+    onResult?.(name, 'empty');
   }
-  if (source === 'tvmaze') {
-    const j = await getJson(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
-    const url = j?.[0]?.show?.image?.original;
-    return url ? { url, source } : null;
-  }
-  const n = wikiName(item.title);
-  const names = [item.year ? `${n}_(${item.year}_film)` : null, `${n}_(film)`, q(item.title.trim().replace(/\s+/g, '_'))].filter(Boolean);
-  for (const name of names) {
-    const j = await getJson(fetcher, WIKI + name);
-    const url = j?.originalimage?.source;
-    if (url) return { url, source };
-  }
+  if (!answered) throw new Error('sin-fuentes');
   return null;
 }
 
-// Varias coincidencias para que el usuario elija la correcta a mano.
-export async function searchCandidates(item, fetcher, { tmdbKey } = {}) {
-  const fromTmdb = tmdbKey && tmdbEligible(item)
-    ? (await tmdbResults(item, fetcher, tmdbKey)).filter((r) => r.poster_path).slice(0, 8).map((r) => {
-      const date = r.release_date ?? r.first_air_date;
-      return { title: r.title ?? r.name, year: date ? Number(date.slice(0, 4)) : null, url: TMDB_IMG + r.poster_path, source: 'tmdb' };
-    })
-    : [];
-  return [...fromTmdb, ...(await searchOther(item, fetcher))];
+// Varias coincidencias de todas las fuentes, para elegir la carátula a mano.
+export async function searchCandidates(item, fetcher) {
+  const all = [];
+  for (const name of coverSourcesFor(item)) {
+    try { all.push(...(await SOURCES[name](item, fetcher, 5))); } catch { /* esa fuente no responde */ }
+  }
+  const seen = new Set();
+  return all.filter((c) => (seen.has(c.url) ? false : seen.add(c.url)));
 }
 
-async function searchOther(item, fetcher) {
-  const source = coverSourceFor(item) ?? 'tvmaze';
-  if (source === 'jikan') {
-    const j = await getJson(fetcher, `https://api.jikan.moe/v4/anime?q=${q(item.title)}&limit=8`);
-    return (j?.data ?? [])
-      .filter((d) => d.images?.jpg?.large_image_url)
-      .map((d) => ({ title: d.title, year: d.aired?.prop?.from?.year ?? null, url: d.images.jpg.large_image_url, source }));
-  }
-  if (source === 'tvmaze') {
-    const j = await getJson(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
-    return (j ?? [])
-      .filter((r) => r.show?.image?.original)
-      .map((r) => ({ title: r.show.name, year: r.show.premiered ? Number(r.show.premiered.slice(0, 4)) : null, url: r.show.image.original, source }));
-  }
-  const j = await getJson(fetcher, `https://en.wikipedia.org/w/rest.php/v1/search/title?q=${q(item.title)}&limit=8`);
-  return (j?.pages ?? [])
-    .filter((p) => p.thumbnail?.url)
-    .map((p) => ({ title: p.title, year: null, url: p.thumbnail.url.startsWith('//') ? `https:${p.thumbnail.url}` : p.thumbnail.url, source }));
+// Espacia las peticiones al mismo servidor (límites de uso de cada API).
+export function createThrottledFetcher(base, gaps = {}) {
+  const next = new Map();
+  return async (url, opts) => {
+    const host = new URL(url).host;
+    const gap = gaps[host] ?? 0;
+    if (gap) {
+      const now = Date.now();
+      const at = Math.max(now, next.get(host) ?? 0);
+      next.set(host, at + gap);
+      if (at > now) await sleep(at - now);
+    }
+    return opts ? base(url, opts) : base(url);
+  };
+}
+
+// Prueba cada fuente con un título conocido, para ver cuál responde desde esta red.
+export async function testSources(fetcher) {
+  const sample = {
+    anilist: { collection: 'animes', kind: 'series', title: 'Naruto' },
+    kitsu: { collection: 'animes', kind: 'series', title: 'Naruto' },
+    jikan: { collection: 'animes', kind: 'series', title: 'Naruto' },
+    tvmaze: { collection: 'marvel', kind: 'series', title: 'Loki' },
+    'itunes-tv': { collection: 'marvel', kind: 'series', title: 'Loki' },
+    'itunes-movie': { collection: 'marvel', kind: 'movie', title: 'Iron-Man', year: 2008 },
+    wikipedia: { collection: 'programas', kind: 'program', title: 'Firefox' },
+  };
+  return Promise.all(SOURCE_NAMES.map(async (source) => {
+    const t0 = Date.now();
+    try {
+      await SOURCES[source](sample[source], fetcher, 1);
+      return { source, ok: true, ms: Date.now() - t0 };
+    } catch (e) {
+      return { source, ok: false, ms: Date.now() - t0, error: e.message };
+    }
+  }));
 }
 
 export async function downloadImage(url, fetcher) {
@@ -112,64 +192,93 @@ export async function downloadImage(url, fetcher) {
   return r.blob();
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-export function createCoverQueue({ fetcher, store, intervalMs = 1100, retryMs = 5000, onProgress = () => {}, getKey = () => null }) {
+export function createCoverQueue({
+  fetcher, store, intervalMs = 0, retryMs = 5000, concurrency = 1,
+  imageLoader = (url) => downloadImage(url, fetcher),
+  onProgress = () => {}, onStored = () => {}, onSource = () => {},
+}) {
   const pending = [];
-  let running = false, paused = false, done = 0, total = 0, waiters = [];
+  const streak = new Map();
+  const blockedUntil = new Map();
+  let running = false, paused = false, done = 0, total = 0, busy = 0;
 
-  async function once(item) {
-    const found = await findCoverUrl(item, fetcher, { tmdbKey: getKey() });
-    if (!found) return { blob: null, source: 'none' };
-    return { blob: await downloadImage(found.url, fetcher), source: found.source };
+  const skip = (name) => (blockedUntil.get(name) ?? 0) > Date.now();
+  function noteSource(name, status, err) {
+    if (status === 'error') {
+      const n = (streak.get(name) ?? 0) + 1;
+      streak.set(name, n);
+      if (n >= 3) blockedUntil.set(name, Date.now() + 5 * 60 * 1000);
+    } else streak.set(name, 0);
+    onSource(name, status, err);
+  }
+
+  async function attempt(item) {
+    let errored = false;
+    const found = await findCoverUrl(item, fetcher, {
+      skip,
+      onResult: (n, s, e) => { if (s === 'error') errored = true; noteSource(n, s, e); },
+    });
+    return { found, errored };
   }
 
   async function process(item) {
-    let cover;
+    let r;
     try {
-      try { cover = await once(item); }
+      try { r = await attempt(item); }
       catch (e) {
         if (e.status !== 429) throw e;
         await sleep(retryMs);
-        cover = await once(item);
+        r = await attempt(item);
       }
-    } catch { return false; } // sin red o 429 repetido: se intentará otra vez más adelante
-    if ((await store.getCover(item.id))?.source === 'manual') return true;
+    } catch { return; } // sin red o límite repetido: se reintenta en otra ocasión
+    let cover;
+    if (r.found) {
+      try { cover = { blob: await imageLoader(r.found.url), source: r.found.source }; }
+      catch { return; } // imagen rota: no se guarda nada
+    } else {
+      cover = r.errored ? { blob: null, source: 'none', retryAfter: Date.now() + 6 * 3600 * 1000 } : { blob: null, source: 'none' };
+    }
+    if ((await store.getCover(item.id))?.source === 'manual') return;
     await store.setCover(item.id, cover);
-    return true;
+    if (cover.blob) onStored(item, cover);
+  }
+
+  async function worker() {
+    while (pending.length && !paused) {
+      await process(pending.shift());
+      done++;
+      onProgress({ done, total });
+      if (intervalMs) await sleep(intervalMs);
+    }
   }
 
   async function loop() {
     if (running) return;
     running = true;
-    while (pending.length && !paused) {
-      const item = pending.shift();
-      await process(item);
-      done++;
-      onProgress({ done, total });
-      if (pending.length && intervalMs) await sleep(intervalMs);
-    }
+    await Promise.all(Array.from({ length: concurrency }, worker));
     running = false;
-    if (!pending.length) { waiters.forEach((w) => w()); waiters = []; }
+    if (pending.length && !paused) loop();
   }
 
   return {
     enqueue(items) {
+      busy++;
       (async () => {
         for (const it of items) {
-          if (!coverSourceFor(it) || pending.some((p) => p.id === it.id)) continue;
-          if (await store.getCover(it.id)) continue; // ya tiene carátula, 'none' o 'manual'
+          if (!coverSourcesFor(it).length || pending.some((p) => p.id === it.id)) continue;
+          const c = await store.getCover(it.id);
+          const retry = c?.source === 'none' && c.retryAfter && c.retryAfter < Date.now();
+          if (c && !retry) continue; // ya tiene carátula, 'none' definitivo o 'manual'
           pending.push(it);
           total++;
         }
-        loop();
-      })();
+      })().finally(() => { busy--; loop(); });
     },
     pause() { paused = true; },
     resume() { paused = false; loop(); },
     idle() {
       return new Promise((resolve) => {
-        const check = () => (!running && !pending.length ? resolve() : setTimeout(check, 5));
+        const check = () => (!running && !pending.length && !busy ? resolve() : setTimeout(check, 5));
         setTimeout(check, 5);
       });
     },
@@ -178,7 +287,7 @@ export function createCoverQueue({ fetcher, store, intervalMs = 1100, retryMs = 
 
 // Estado de la carátula de un título, para la pantalla de Ajustes.
 export function coverState(item, cover) {
-  if (!coverSourceFor(item)) return 'generada';
+  if (!coverSourcesFor(item).length) return 'generada';
   if (!cover) return 'pendiente';
   if (cover.source === 'none') return 'sin';
   return cover.source === 'manual' ? 'manual' : 'descargada';

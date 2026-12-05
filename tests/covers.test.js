@@ -1,81 +1,191 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverSourceFor, findCoverUrl, searchCandidates, createCoverQueue } from '../www/js/covers.js';
+import {
+  coverSourcesFor, coverSourceFor, findCoverUrl, searchCandidates, createCoverQueue,
+  createThrottledFetcher, testSources, coverState,
+} from '../www/js/covers.js';
 import { createStore, memoryAdapter } from '../www/js/store.js';
 
 const it = (collection, kind, title, year = null) => ({ id: `${collection}:${title}:${year ?? ''}`, collection, kind, title, year });
 const res = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body, blob: async () => `BLOB(${body})` });
 function fake(routes) {
   const calls = [];
-  const f = async (url) => {
+  const f = async (url, opts) => {
     calls.push(url);
+    f.opts.push(opts);
     const r = routes[url];
-    if (typeof r === 'function') return r();
+    if (typeof r === 'function') return r(opts);
     return r ?? res(null, 404);
   };
   f.calls = calls;
+  f.opts = [];
   return f;
 }
+const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
+const wikiHit = (src) => res({ originalimage: { source: src } });
 
-test('coverSourceFor follows the table', () => {
-  assert.equal(coverSourceFor(it('animes', 'series', 'A')), 'jikan');
-  assert.equal(coverSourceFor(it('dc', 'series', 'A')), 'tvmaze');
-  assert.equal(coverSourceFor(it('novelas', 'series', 'A')), 'tvmaze');
-  assert.equal(coverSourceFor(it('marvel', 'movie', 'A')), 'wikipedia');
-  assert.equal(coverSourceFor(it('juegos', 'game', 'A')), null);
-  assert.equal(coverSourceFor(it('programas', 'program', 'A')), null);
+test('coverSourcesFor lists the fallback chain per kind', () => {
+  assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'jikan', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['tvmaze', 'itunes-tv', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['tvmaze', 'itunes-tv', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['itunes-movie', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);
+  assert.equal(coverSourceFor(it('animes', 'series', 'A')), 'anilist');
   assert.equal(coverSourceFor(it('juegos', 'tool', 'A')), null);
 });
 
-test('findCoverUrl: anime uses Jikan large_image_url', async () => {
-  const f = fake({ 'https://api.jikan.moe/v4/anime?q=Black%20Clover&limit=5': res({ data: [{ images: { jpg: { large_image_url: 'U1' } } }] }) });
-  assert.deepEqual(await findCoverUrl(it('animes', 'series', 'Black Clover'), f), { url: 'U1', source: 'jikan' });
+test('AniList: POST GraphQL, extraLarge cover', async () => {
+  const f = fake({ 'https://graphql.anilist.co': res({ data: { Page: { media: [{ title: { romaji: 'Black Clover', english: null }, startDate: { year: 2017 }, coverImage: { extraLarge: 'X', large: 'L' } }] } } }) });
+  const got = await findCoverUrl(it('animes', 'series', 'Black Clover'), f);
+  assert.deepEqual(got, { url: 'X', source: 'anilist' });
+  assert.equal(f.opts[0].method, 'POST');
+  assert.equal(JSON.parse(f.opts[0].body).variables.s, 'Black Clover');
 });
 
-test('findCoverUrl: series uses TVMaze original image', async () => {
-  const f = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { image: { original: 'U2' } } }]) });
+test('Kitsu: poster large, falls to it when AniList has nothing', async () => {
+  const f = fake({
+    'https://graphql.anilist.co': res({ data: { Page: { media: [] } } }),
+    'https://kitsu.io/api/edge/anime?filter[text]=Naruto&page[limit]=5': res({ data: [{ attributes: { canonicalTitle: 'Naruto', startDate: '2002-10-03', posterImage: { large: 'K' } } }] }),
+  });
+  assert.deepEqual(await findCoverUrl(it('animes', 'series', 'Naruto'), f), { url: 'K', source: 'kitsu' });
+});
+
+test('Jikan still works as third option', async () => {
+  const f = fake({
+    'https://graphql.anilist.co': res({ data: { Page: { media: [] } } }),
+    'https://kitsu.io/api/edge/anime?filter[text]=Naruto&page[limit]=5': res({ data: [] }),
+    'https://api.jikan.moe/v4/anime?q=Naruto&limit=5': res({ data: [{ title: 'Naruto', aired: { prop: { from: { year: 2002 } } }, images: { jpg: { large_image_url: 'J' } } }] }),
+  });
+  assert.deepEqual(await findCoverUrl(it('animes', 'series', 'Naruto'), f), { url: 'J', source: 'jikan' });
+});
+
+test('TVMaze first for series', async () => {
+  const f = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki', premiered: '2021-06-09', image: { original: 'U2' } } }]) });
   assert.deepEqual(await findCoverUrl(it('marvel', 'series', 'Loki'), f), { url: 'U2', source: 'tvmaze' });
 });
 
-test('findCoverUrl: movie tries Wikipedia titles in order and takes the first 200', async () => {
-  const base = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
-  const f = fake({ [base + 'Iron_Man_(film)']: res({ originalimage: { source: 'U3' } }) });
-  const got = await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f);
-  assert.deepEqual(got, { url: 'U3', source: 'wikipedia' });
-  assert.deepEqual(f.calls, [base + 'Iron_Man_(2008_film)', base + 'Iron_Man_(film)']);
+test('iTunes TV season artwork is upscaled to 600x600', async () => {
+  const f = fake({
+    'https://api.tvmaze.com/search/shows?q=Loki': res([]),
+    'https://itunes.apple.com/search?term=Loki&media=tvShow&entity=tvSeason&limit=5': res({ results: [{ collectionName: 'Loki, Season 1', releaseDate: '2021-06-09T07:00:00Z', artworkUrl100: 'https://is1/x/100x100bb.jpg' }] }),
+  });
+  assert.deepEqual(await findCoverUrl(it('marvel', 'series', 'Loki'), f), { url: 'https://is1/x/600x600bb.jpg', source: 'itunes-tv' });
 });
 
-test('findCoverUrl: nothing found is null; games never call the fetcher', async () => {
-  assert.equal(await findCoverUrl(it('animes', 'series', 'Zzz'), fake({ 'https://api.jikan.moe/v4/anime?q=Zzz&limit=5': res({ data: [] }) })), null);
+test('iTunes movie prefers the result from the item year', async () => {
+  const f = fake({ 'https://itunes.apple.com/search?term=Iron-Man&media=movie&entity=movie&limit=5': res({ results: [
+    { trackName: 'Iron Man 3', releaseDate: '2013-05-03T07:00:00Z', artworkUrl100: 'https://is1/a/100x100bb.jpg' },
+    { trackName: 'Iron Man', releaseDate: '2008-05-02T07:00:00Z', artworkUrl100: 'https://is1/b/100x100bb.jpg' },
+  ] }) });
+  assert.equal((await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f)).url, 'https://is1/b/600x600bb.jpg');
+});
+
+test('Wikipedia movie tries titles in order and stops at the first hit', async () => {
+  const f = fake({
+    'https://itunes.apple.com/search?term=Iron-Man&media=movie&entity=movie&limit=5': res({ results: [] }),
+    [WIKI + 'Iron_Man_(film)']: wikiHit('U3'),
+  });
+  assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f), { url: 'U3', source: 'wikipedia' });
+  assert.deepEqual(f.calls.slice(1), [WIKI + 'Iron_Man_(2008_film)', WIKI + 'Iron_Man_(film)']);
+});
+
+test('Wikipedia game uses the video game article', async () => {
+  const f = fake({ [WIKI + 'Balatro_(video_game)']: wikiHit('G') });
+  assert.deepEqual(await findCoverUrl(it('juegos', 'game', 'Balatro'), f), { url: 'G', source: 'wikipedia' });
+});
+
+test('Wikipedia falls back to a title search when the direct names miss', async () => {
+  const f = fake({
+    'https://en.wikipedia.org/w/rest.php/v1/search/title?q=Zed%20software&limit=3': res({ pages: [{ key: 'Zed_(editor)' }] }),
+    [WIKI + 'Zed_(editor)']: wikiHit('Z'),
+  });
+  assert.equal((await findCoverUrl(it('programas', 'program', 'Zed'), f)).url, 'Z');
+});
+
+test('a source that fails with an error is skipped; the next one answers and onResult reports both', async () => {
+  const f = fake({
+    'https://api.tvmaze.com/search/shows?q=Loki': () => { throw new Error('net'); },
+    'https://itunes.apple.com/search?term=Loki&media=tvShow&entity=tvSeason&limit=5': res({ results: [{ collectionName: 'Loki', artworkUrl100: 'https://i/100x100bb.jpg' }] }),
+  });
+  const seen = [];
+  const got = await findCoverUrl(it('marvel', 'series', 'Loki'), f, { onResult: (n, s) => seen.push([n, s]) });
+  assert.equal(got.source, 'itunes-tv');
+  assert.deepEqual(seen, [['tvmaze', 'error'], ['itunes-tv', 'ok']]);
+});
+
+test('an HTTP 403 counts as a failing source, not as "nothing found"', async () => {
+  const f = fake({ 'https://api.tvmaze.com/search/shows?q=A': res(null, 403), 'https://itunes.apple.com/search?term=A&media=tvShow&entity=tvSeason&limit=5': res({ results: [] }), [WIKI + 'A_(TV_series)']: res(null, 404), [WIKI + 'A']: res(null, 404) });
+  const seen = [];
+  assert.equal(await findCoverUrl(it('dc', 'series', 'A'), f, { onResult: (n, s) => seen.push([n, s]) }), null);
+  assert.equal(seen[0][1], 'error');
+});
+
+test('every source failing throws sin-fuentes; skip() leaves a source untouched', async () => {
+  const boom = async () => { throw new Error('offline'); };
+  await assert.rejects(findCoverUrl(it('marvel', 'series', 'A'), boom), /sin-fuentes/);
+  const f = fake({ 'https://itunes.apple.com/search?term=Loki&media=tvShow&entity=tvSeason&limit=5': res({ results: [{ collectionName: 'Loki', artworkUrl100: 'https://i/100x100bb.jpg' }] }) });
+  await findCoverUrl(it('marvel', 'series', 'Loki'), f, { skip: (n) => n === 'tvmaze' });
+  assert.ok(!f.calls.some((u) => u.includes('tvmaze')));
+});
+
+test('tools never call the network', async () => {
   const f = fake({});
-  assert.equal(await findCoverUrl(it('juegos', 'game', 'Balatro'), f), null);
-  assert.equal(await findCoverUrl(it('programas', 'program', 'Figma'), f), null);
+  assert.equal(await findCoverUrl(it('juegos', 'tool', 'NX'), f), null);
   assert.equal(f.calls.length, 0);
 });
 
-test('searchCandidates lists several matches', async () => {
-  const f = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([
-    { show: { name: 'Loki', premiered: '2021-06-09', image: { original: 'A' } } },
-    { show: { name: 'Loki (old)', premiered: null, image: null } },
-  ]) });
+test('searchCandidates merges the matches of every source', async () => {
+  const f = fake({
+    'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki', premiered: '2021-06-09', image: { original: 'A' } } }]),
+    'https://itunes.apple.com/search?term=Loki&media=tvShow&entity=tvSeason&limit=5': res({ results: [{ collectionName: 'Loki, Season 1', releaseDate: '2021-06-09T07:00:00Z', artworkUrl100: 'https://i/100x100bb.jpg' }] }),
+  });
   const c = await searchCandidates(it('marvel', 'series', 'Loki'), f);
-  assert.deepEqual(c, [{ title: 'Loki', year: 2021, url: 'A', source: 'tvmaze' }]);
+  assert.deepEqual(c.map((x) => x.source), ['tvmaze', 'itunes-tv']);
+  assert.deepEqual(c[0], { title: 'Loki', year: 2021, url: 'A', source: 'tvmaze' });
 });
 
-const opts = (fetcher, store) => ({ fetcher, store, intervalMs: 0, retryMs: 0 });
+test('createThrottledFetcher spaces requests to the same host only', async () => {
+  const stamps = [];
+  const base = async (url) => { stamps.push([url, Date.now()]); return res({}); };
+  const f = createThrottledFetcher(base, { 'slow.test': 60 });
+  await Promise.all([f('https://slow.test/1'), f('https://slow.test/2'), f('https://fast.test/1')]);
+  const t = Object.fromEntries(stamps.map(([u, ms]) => [u, ms]));
+  assert.ok(t['https://slow.test/2'] - t['https://slow.test/1'] >= 55);
+  assert.ok(Math.abs(t['https://fast.test/1'] - t['https://slow.test/1']) < 40);
+});
 
-test('queue stores the cover and records "none" when nothing is found', async () => {
-  const store = createStore(memoryAdapter());
+test('testSources reports each source as ok or failing', async () => {
   const f = fake({
-    'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { image: { original: 'U2' } } }]),
-    'U2': res('IMG'),
-    'https://api.tvmaze.com/search/shows?q=Nada': res([]),
+    'https://api.tvmaze.com/search/shows?q=Loki': res([]),
+    'https://kitsu.io/api/edge/anime?filter[text]=Naruto&page[limit]=5': res(null, 403),
   });
-  const q = createCoverQueue(opts(f, store));
+  const out = await testSources(f);
+  const by = Object.fromEntries(out.map((r) => [r.source, r.ok]));
+  assert.equal(by.tvmaze, true);
+  assert.equal(by.kitsu, false);
+  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'jikan', 'tvmaze', 'itunes-tv', 'itunes-movie', 'wikipedia']);
+});
+
+const opts = (fetcher, store, extra = {}) => ({ fetcher, store, intervalMs: 0, retryMs: 0, imageLoader: async (u) => `BLOB(${u})`, ...extra });
+const tvmazeHit = (name) => ({ [`https://api.tvmaze.com/search/shows?q=${name}`]: res([{ show: { name, image: { original: `U-${name}` } } }]) });
+
+test('queue stores the cover, records "none", and reports each stored cover', async () => {
+  const store = createStore(memoryAdapter());
+  const f = fake({ ...tvmazeHit('Loki'),
+    'https://api.tvmaze.com/search/shows?q=Nada': res([]),
+    'https://itunes.apple.com/search?term=Nada&media=tvShow&entity=tvSeason&limit=5': res({ results: [] }),
+    [WIKI + 'Nada_(TV_series)']: res(null, 404), [WIKI + 'Nada']: res(null, 404),
+    'https://en.wikipedia.org/w/rest.php/v1/search/title?q=Nada&limit=3': res({ pages: [] }),
+  });
+  const stored = [];
+  const q = createCoverQueue(opts(f, store, { onStored: (item, c) => stored.push([item.title, c.source]) }));
   q.enqueue([it('marvel', 'series', 'Loki'), it('marvel', 'series', 'Nada')]);
   await q.idle();
-  assert.deepEqual(await store.getCover('marvel:Loki:'), { blob: 'BLOB(IMG)', source: 'tvmaze' });
+  assert.deepEqual(await store.getCover('marvel:Loki:'), { blob: 'BLOB(U-Loki)', source: 'tvmaze' });
   assert.deepEqual(await store.getCover('marvel:Nada:'), { blob: null, source: 'none' });
+  assert.deepEqual(stored, [['Loki', 'tvmaze']]);
 });
 
 test('queue never overwrites a manual cover and does not ask for it', async () => {
@@ -89,7 +199,7 @@ test('queue never overwrites a manual cover and does not ask for it', async () =
   assert.equal((await store.getCover('marvel:Loki:')).blob, 'MINE');
 });
 
-test('queue skips titles already marked none until the user changes them', async () => {
+test('queue skips titles marked none', async () => {
   const store = createStore(memoryAdapter());
   await store.setCover('marvel:Nada:', { blob: null, source: 'none' });
   const f = fake({});
@@ -99,123 +209,83 @@ test('queue skips titles already marked none until the user changes them', async
   assert.equal(f.calls.length, 0);
 });
 
-test('a 429 waits and retries once', async () => {
+test('a 429 waits and retries once; a second 429 leaves the title unmarked', async () => {
   const store = createStore(memoryAdapter());
   let n = 0;
   const f = fake({
-    'https://api.jikan.moe/v4/anime?q=Naruto&limit=5': () => (++n === 1 ? res(null, 429) : res({ data: [{ images: { jpg: { large_image_url: 'U' } } }] })),
-    U: res('IMG'),
+    'https://graphql.anilist.co': () => (++n === 1 ? res(null, 429) : res({ data: { Page: { media: [{ title: { romaji: 'Naruto' }, coverImage: { large: 'U' } }] } } })),
   });
   const q = createCoverQueue(opts(f, store));
   q.enqueue([it('animes', 'series', 'Naruto')]);
   await q.idle();
   assert.equal(n, 2);
-  assert.equal((await store.getCover('animes:Naruto:')).source, 'jikan');
+  assert.equal((await store.getCover('animes:Naruto:')).source, 'anilist');
+
+  const g = fake({ 'https://graphql.anilist.co': () => res(null, 429) });
+  const q2 = createCoverQueue(opts(g, store));
+  q2.enqueue([it('animes', 'series', 'Bleach')]);
+  await q2.idle();
+  assert.equal(await store.getCover('animes:Bleach:'), null);
 });
 
-test('a second 429 leaves the title unmarked so it is tried again later', async () => {
+test('a bad image (loader throws) leaves the title unmarked and stores nothing', async () => {
   const store = createStore(memoryAdapter());
-  const f = fake({ 'https://api.jikan.moe/v4/anime?q=Naruto&limit=5': () => res(null, 429) });
-  const q = createCoverQueue(opts(f, store));
-  q.enqueue([it('animes', 'series', 'Naruto')]);
+  const f = fake(tvmazeHit('Loki'));
+  const q = createCoverQueue(opts(f, store, { imageLoader: async () => { throw new Error('imagen-corrupta'); } }));
+  q.enqueue([it('marvel', 'series', 'Loki')]);
   await q.idle();
-  assert.equal(await store.getCover('animes:Naruto:'), null);
+  assert.equal(await store.getCover('marvel:Loki:'), null);
 });
 
-test('onProgress reports done/total and games are not queued', async () => {
+test('all sources failing (offline) stores nothing so it is retried later', async () => {
+  const store = createStore(memoryAdapter());
+  const q = createCoverQueue(opts(async () => { throw new Error('offline'); }, store));
+  q.enqueue([it('marvel', 'series', 'Loki')]);
+  await q.idle();
+  assert.equal(await store.getCover('marvel:Loki:'), null);
+});
+
+test('onSource receives every source result; failing sources get skipped after 3 errors in a row', async () => {
+  const store = createStore(memoryAdapter());
+  const f = fake({ 'https://api.tvmaze.com/search/shows?q=A': res(null, 403), 'https://api.tvmaze.com/search/shows?q=B': res(null, 403), 'https://api.tvmaze.com/search/shows?q=C': res(null, 403), 'https://api.tvmaze.com/search/shows?q=D': res(null, 403) });
+  const seen = [];
+  const q = createCoverQueue(opts(f, store, { onSource: (n, s) => seen.push([n, s]) }));
+  q.enqueue(['A', 'B', 'C', 'D'].map((t) => it('marvel', 'series', t)));
+  await q.idle();
+  assert.equal(f.calls.filter((u) => u.includes('tvmaze')).length, 3, 'tvmaze is no longer asked after 3 errors');
+  assert.ok(seen.some(([n, s]) => n === 'tvmaze' && s === 'error'));
+});
+
+test('concurrency processes several titles at once and still finishes them all', async () => {
+  const store = createStore(memoryAdapter());
+  const routes = {};
+  const names = ['A', 'B', 'C', 'D', 'E', 'F'];
+  for (const n of names) Object.assign(routes, tvmazeHit(n));
+  let live = 0, peak = 0;
+  const f = async (url, o) => { live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 15)); live--; return routes[url] ?? res([]); };
+  const q = createCoverQueue(opts(f, store, { concurrency: 3 }));
+  q.enqueue(names.map((n) => it('marvel', 'series', n)));
+  await q.idle();
+  assert.ok(peak >= 2 && peak <= 3, `peak ${peak}`);
+  for (const n of names) assert.equal((await store.getCover(`marvel:${n}:`)).source, 'tvmaze');
+});
+
+test('onProgress reports done/total and tools are not queued', async () => {
   const store = createStore(memoryAdapter());
   const seen = [];
-  const f = fake({ 'https://api.tvmaze.com/search/shows?q=A': res([]) });
+  const f = fake({ 'https://api.tvmaze.com/search/shows?q=A': res([]), 'https://itunes.apple.com/search?term=A&media=tvShow&entity=tvSeason&limit=5': res({ results: [] }) });
   const q = createCoverQueue({ ...opts(f, store), onProgress: (p) => seen.push(p) });
-  q.enqueue([it('dc', 'series', 'A'), it('juegos', 'game', 'Balatro')]);
+  q.enqueue([it('dc', 'series', 'A'), it('juegos', 'tool', 'NX')]);
   await q.idle();
   assert.deepEqual(seen.at(-1), { done: 1, total: 1 });
 });
 
-import { coverState } from '../www/js/covers.js';
-test('coverState tells downloaded, manual, searched-without-luck, pending and generated apart', () => {
+test('coverState tells downloaded, manual, none, pending and generated apart', () => {
   const series = it('animes', 'series', 'A');
   assert.equal(coverState(series, { blob: 'B', source: 'jikan' }), 'descargada');
   assert.equal(coverState(series, { blob: 'B', source: 'manual' }), 'manual');
   assert.equal(coverState(series, { blob: null, source: 'none' }), 'sin');
   assert.equal(coverState(series, null), 'pendiente');
-  assert.equal(coverState(it('juegos', 'game', 'G'), null), 'generada');
-});
-
-import { checkTmdbKey, tmdbEligible } from '../www/js/covers.js';
-const TM = 'https://api.themoviedb.org/3';
-const IMG = 'https://image.tmdb.org/t/p/w500';
-
-test('TMDB first for Marvel movies, with the year', async () => {
-  const f = fake({ [`${TM}/search/movie?query=Iron-Man&year=2008&api_key=K`]: res({ results: [{ poster_path: '/p.jpg' }] }) });
-  assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f, { tmdbKey: 'K' }), { url: `${IMG}/p.jpg`, source: 'tmdb' });
-});
-
-test('TMDB without the year when the year finds nothing; first result with a poster wins', async () => {
-  const f = fake({
-    [`${TM}/search/movie?query=Venom&year=2018&api_key=K`]: res({ results: [] }),
-    [`${TM}/search/movie?query=Venom&api_key=K`]: res({ results: [{ poster_path: null }, { poster_path: '/v.jpg' }] }),
-  });
-  assert.equal((await findCoverUrl(it('marvel', 'movie', 'Venom', 2018), f, { tmdbKey: 'K' })).url, `${IMG}/v.jpg`);
-});
-
-test('TMDB for series and novelas', async () => {
-  const f = fake({
-    [`${TM}/search/tv?query=Loki&api_key=K`]: res({ results: [{ poster_path: '/l.jpg' }] }),
-    [`${TM}/search/tv?query=Pasion&api_key=K`]: res({ results: [{ poster_path: '/n.jpg' }] }),
-  });
-  assert.equal((await findCoverUrl(it('marvel', 'series', 'Loki'), f, { tmdbKey: 'K' })).source, 'tmdb');
-  assert.equal((await findCoverUrl(it('novelas', 'series', 'Pasion'), f, { tmdbKey: 'K' })).source, 'tmdb');
-});
-
-test('TMDB without a poster falls back to the old source; anime and games never use TMDB', async () => {
-  const f = fake({
-    [`${TM}/search/tv?query=Loki&api_key=K`]: res({ results: [] }),
-    'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { image: { original: 'U2' } } }]),
-  });
-  assert.equal((await findCoverUrl(it('marvel', 'series', 'Loki'), f, { tmdbKey: 'K' })).source, 'tvmaze');
-  const g = fake({ 'https://api.jikan.moe/v4/anime?q=Naruto&limit=5': res({ data: [{ images: { jpg: { large_image_url: 'J' } } }] }) });
-  assert.equal((await findCoverUrl(it('animes', 'series', 'Naruto'), g, { tmdbKey: 'K' })).source, 'jikan');
-  assert.equal(g.calls.some((u) => u.includes('themoviedb')), false);
-});
-
-test('a v4 token (eyJ…) goes in the Authorization header, not in the URL', async () => {
-  const seen = [];
-  const f = async (url, opts) => { seen.push([url, opts]); return res({ results: [{ poster_path: '/p.jpg' }] }); };
-  await findCoverUrl(it('marvel', 'series', 'Loki'), f, { tmdbKey: 'eyJabc' });
-  assert.equal(seen[0][0], `${TM}/search/tv?query=Loki`);
-  assert.deepEqual(seen[0][1], { headers: { Authorization: 'Bearer eyJabc' } });
-});
-
-test('searchCandidates puts TMDB matches first', async () => {
-  const f = fake({
-    [`${TM}/search/tv?query=Loki&api_key=K`]: res({ results: [{ name: 'Loki', first_air_date: '2021-06-09', poster_path: '/l.jpg' }, { name: 'Sin poster', poster_path: null }] }),
-    'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki TVM', premiered: '2021-06-09', image: { original: 'A' } } }]),
-  });
-  const c = await searchCandidates(it('marvel', 'series', 'Loki'), f, { tmdbKey: 'K' });
-  assert.deepEqual(c.map((x) => x.source), ['tmdb', 'tvmaze']);
-  assert.deepEqual(c[0], { title: 'Loki', year: 2021, url: `${IMG}/l.jpg`, source: 'tmdb' });
-});
-
-test('queue reads the TMDB key when it processes each title', async () => {
-  const store = createStore(memoryAdapter());
-  const f = fake({ [`${TM}/search/tv?query=Loki&api_key=K`]: res({ results: [{ poster_path: '/l.jpg' }] }), [`${IMG}/l.jpg`]: res('IMG') });
-  const q = createCoverQueue({ ...opts(f, store), getKey: () => 'K' });
-  q.enqueue([it('marvel', 'series', 'Loki')]);
-  await q.idle();
-  assert.equal((await store.getCover('marvel:Loki:')).source, 'tmdb');
-});
-
-test('checkTmdbKey: true when valid, false when rejected, null without connection', async () => {
-  assert.equal(await checkTmdbKey('K', fake({ [`${TM}/configuration?api_key=K`]: res({}) })), true);
-  assert.equal(await checkTmdbKey('K', fake({ [`${TM}/configuration?api_key=K`]: res({}, 401) })), false);
-  assert.equal(await checkTmdbKey('K', async () => { throw new Error('x'); }), null);
-});
-
-test('tmdbEligible: Marvel, DC and novelas titles only', () => {
-  assert.equal(tmdbEligible(it('marvel', 'movie', 'A')), true);
-  assert.equal(tmdbEligible(it('dc', 'series', 'A')), true);
-  assert.equal(tmdbEligible(it('novelas', 'series', 'A')), true);
-  assert.equal(tmdbEligible(it('animes', 'series', 'A')), false);
-  assert.equal(tmdbEligible(it('juegos', 'game', 'A')), false);
+  assert.equal(coverState(it('juegos', 'tool', 'G'), null), 'generada');
+  assert.equal(coverState(it('juegos', 'game', 'G'), null), 'pendiente');
 });

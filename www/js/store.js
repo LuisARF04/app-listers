@@ -63,12 +63,23 @@ export function createStore(kv) {
     async clearCover(id) {
       await kv.del(`cover:${id}`);
     },
-    async getTmdbKey() {
-      return (await kv.get('tmdb-key')) || null;
+    async loadAllCovers() {
+      const out = {};
+      for (const k of await kv.keys()) {
+        if (k.startsWith('cover:')) out[k.slice(6)] = await kv.get(k);
+      }
+      return out;
     },
-    async setTmdbKey(k) {
-      if (k) await kv.set('tmdb-key', k);
-      else await kv.del('tmdb-key');
+    async clearAutoCovers() {
+      for (const [id, c] of Object.entries(await this.loadAllCovers())) {
+        if (c?.source !== 'manual') await kv.del(`cover:${id}`);
+      }
+    },
+    async getFlag(name) {
+      return (await kv.get(`flag:${name}`)) === true;
+    },
+    async setFlag(name) {
+      await kv.set(`flag:${name}`, true);
     },
     async getTheme() {
       return (await kv.get('theme')) ?? 'dark';

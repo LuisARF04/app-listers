@@ -49,14 +49,26 @@ test('theme round-trips and defaults to dark', async () => {
   assert.equal(await s.getTheme(), 'light');
 });
 
-test('TMDB key round-trips and clearCover removes a cover', async () => {
+test('clearCover removes one cover', async () => {
   const s = createStore(memoryAdapter());
-  assert.equal(await s.getTmdbKey(), null);
-  await s.setTmdbKey('abc');
-  assert.equal(await s.getTmdbKey(), 'abc');
-  await s.setTmdbKey('');
-  assert.equal(await s.getTmdbKey(), null);
   await s.setCover('x', { blob: 'B', source: 'tvmaze' });
   await s.clearCover('x');
   assert.equal(await s.getCover('x'), null);
+});
+
+test('loadAllCovers returns every cover; clearAutoCovers keeps only manual ones', async () => {
+  const s = createStore(memoryAdapter());
+  await s.setCover('a', { blob: 'B', source: 'tvmaze' });
+  await s.setCover('b', { blob: 'M', source: 'manual' });
+  await s.setCover('c', { blob: null, source: 'none' });
+  assert.deepEqual(Object.keys(await s.loadAllCovers()).sort(), ['a', 'b', 'c']);
+  await s.clearAutoCovers();
+  assert.deepEqual(Object.keys(await s.loadAllCovers()), ['b']);
+});
+
+test('flags round-trip', async () => {
+  const s = createStore(memoryAdapter());
+  assert.equal(await s.getFlag('x'), false);
+  await s.setFlag('x');
+  assert.equal(await s.getFlag('x'), true);
 });
