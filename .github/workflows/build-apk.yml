@@ -53,17 +53,19 @@ jobs:
           sed -i -E "s/versionCode [0-9]+/versionCode $VERSION_CODE/; s/versionName \"[^\"]*\"/versionName \"$VERSION\"/" android/app/build.gradle
           grep -n "versionCode\|versionName" android/app/build.gradle
           grep -q "versionName \"$VERSION\"" android/app/build.gradle
-      - name: Use the fixed signing key (so updates install over older versions)
-        run: |
-          mkdir -p ~/.android
-          cp release/lister-debug.keystore ~/.android/debug.keystore
       - name: Sync web assets
         run: npx cap sync android
-      - name: Build APK
+      - name: Build APK (release, unsigned)
         working-directory: android
-        run: ./gradlew assembleDebug
-      - name: Name the APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Lister.apk
+        run: chmod +x gradlew && ./gradlew assembleRelease
+      # Always the same key (release/lister.keystore), so every new APK installs over the old one
+      - name: Sign APK
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/zipalign -p -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          $BT/apksigner sign --ks release/lister.keystore --ks-pass pass:'Lstr#Cuba2026x' \
+            --ks-key-alias lister --key-pass pass:'Lstr#Cuba2026x' --out Lister.apk aligned.apk
+          $BT/apksigner verify --print-certs Lister.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Lister
