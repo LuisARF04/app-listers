@@ -20,9 +20,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Version from tag (or package.json)
+      - name: Version (from www/js/version.js, the same number the app shows)
         run: |
-          V=$(node -p "require('./package.json').version")
+          V=$(grep -oP "APP_VERSION = '\K[^']+" www/js/version.js)
+          test -n "$V"
           IFS=. read -r MA MI PA <<< "$V"
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$((MA*10000 + MI*100 + PA))" >> "$GITHUB_ENV"
@@ -32,10 +33,26 @@ jobs:
         run: npm test
       - name: Add Android platform
         run: npx cap add android
+      - name: Icon and splash
+        continue-on-error: true
+        run: >
+          npx @capacitor/assets generate --android
+          --iconBackgroundColor '#1B2230' --iconBackgroundColorDark '#1B2230'
+          --splashBackgroundColor '#0e0e10' --splashBackgroundColorDark '#0e0e10'
+      - name: In-app updater (downloads the APK inside the app)
+        run: |
+          set -e
+          PKG_DIR=android/app/src/main/java/com/applisters/catalogo
+          test -d "$PKG_DIR"
+          cp native/ApkUpdaterPlugin.java native/UpdateFileProvider.java native/MainActivity.java "$PKG_DIR/"
+          mkdir -p android/app/src/main/res/xml
+          cp native/update_paths.xml android/app/src/main/res/xml/update_paths.xml
+          python3 scripts/add_updater.py android/app/src/main/AndroidManifest.xml
       - name: Set version
         run: |
-          sed -i "s/versionCode 1/versionCode $VERSION_CODE/; s/versionName \"1.0\"/versionName \"$VERSION\"/" android/app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode $VERSION_CODE/; s/versionName \"[^\"]*\"/versionName \"$VERSION\"/" android/app/build.gradle
           grep -n "versionCode\|versionName" android/app/build.gradle
+          grep -q "versionName \"$VERSION\"" android/app/build.gradle
       - name: Use the fixed signing key (so updates install over older versions)
         run: |
           mkdir -p ~/.android

@@ -1,9 +1,10 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalog, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
+import { esc, COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
 import { importLst } from './importer.js';
 import { createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
+import { APP_VERSION } from './version.js';
 import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
 
@@ -192,10 +193,11 @@ async function runSourcesTest() {
   out.innerHTML = sourcesResultHtml(await testSources(baseFetch));
 }
 
-async function currentVersion() {
-  if (hooks.version) return hooks.version;
-  try { return (await window.Capacitor?.Plugins?.App?.getInfo?.())?.version ?? null; } catch { return null; }
-}
+const currentVersion = async () => hooks.version ?? APP_VERSION;
+
+// La actualización se descarga dentro de la app (plugin nativo ApkUpdater) y se abre el instalador de Android.
+const apkPlugin = () => window.Capacitor?.Plugins?.ApkUpdater;
+let waitingPermission = false;
 
 async function runUpdateCheck() {
   const out = document.getElementById('update-result');
@@ -203,14 +205,51 @@ async function runUpdateCheck() {
   const res = await checkForUpdate(ctx.version, fetcher);
   out.innerHTML = updateResultHtml(res);
   const btn = document.getElementById('update-install');
-  if (btn) btn.onclick = () => openExternal(res.url);
+  if (btn) btn.onclick = () => downloadUpdate(res);
 }
 
-function openExternal(url) {
-  const browser = window.Capacitor?.Plugins?.Browser;
-  if (browser?.open) browser.open({ url });
-  else window.open(url, '_blank');
+async function installUpdate() {
+  const out = document.getElementById('update-result');
+  try {
+    const r = await apkPlugin().install();
+    waitingPermission = !!r?.needsPermission;
+    if (waitingPermission) toast('Activa «Permitir desde esta fuente» y vuelve: la instalación sigue sola');
+  } catch (e) { if (out) out.textContent = e?.message ?? 'No se pudo abrir el instalador'; }
 }
+
+async function downloadUpdate(res) {
+  const U = apkPlugin();
+  const out = document.getElementById('update-result');
+  if (!U) { // fuera del teléfono (navegador): descarga normal
+    window.open(res.url, '_blank');
+    return;
+  }
+  const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',');
+  out.innerHTML = `Descargando ${esc(res.version)}… <span id="upd-pct"></span><span class="updbar"><i id="upd-bar"></i></span>`;
+  let h = null;
+  try {
+    h = await U.addListener('progress', (e) => {
+      const bar = document.getElementById('upd-bar');
+      if (bar) bar.style.width = `${Math.max(0, e.percent)}%`;
+      const t = document.getElementById('upd-pct');
+      if (t) t.textContent = e.total ? ` ${mb(e.bytes)} de ${mb(e.total)} MB` : '';
+    });
+  } catch { /* sin barra de progreso */ }
+  try {
+    await U.download({ url: res.url });
+    out.textContent = `Versión ${res.version} descargada. Abriendo el instalador…`;
+    await installUpdate();
+  } catch (e) {
+    out.innerHTML = `${esc(e?.message ?? 'No se pudo descargar la actualización')}<br><button class="btn" id="update-install" style="margin-top:8px">Reintentar</button>`;
+    document.getElementById('update-install').onclick = () => downloadUpdate(res);
+  } finally { try { h?.remove?.(); } catch { /* nada */ } }
+}
+
+// Al volver de los Ajustes de Android con el permiso dado, el instalador se abre solo.
+window.Capacitor?.Plugins?.App?.addListener?.('resume', async () => {
+  if (!waitingPermission) return;
+  try { if ((await apkPlugin().canInstall())?.allowed) { waitingPermission = false; installUpdate(); } } catch { /* nada */ }
+});
 
 function startCovers() {
   if (hooks.fetcher || navigator.onLine) queue.enqueue(allItems());
