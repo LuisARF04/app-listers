@@ -56,6 +56,13 @@ try:
             page.screenshot(path=str(SHOTS / f"{theme}-inicio.png"))
 
             page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
+            page.wait_for_selector("[data-folder]")
+            check(page.locator("[data-folder]").count() == 5, "Marvel muestra sus 5 subcarpetas")
+            page.screenshot(path=str(SHOTS / f"{theme}-carpetas.png"))
+            page.click("[data-folder]:has-text('X-Men')")
+            page.wait_for_selector("[data-card]")
+            check(page.locator("[data-card]").count() == 13 and page.locator("[data-card] h3").first.inner_text() == "X-Men", "la carpeta X-Men muestra sus 13 títulos en orden")
+            page.goto(f"http://localhost:{PORT}/index.html#/c/marvel/todo")
             page.wait_for_selector("[data-card]")
             check(page.locator("[data-card]", has_text="Iron-Man").count() >= 1, "Marvel muestra Iron-Man")
             try:
@@ -97,7 +104,7 @@ try:
                 check(src == "manual", f"la carátula elegida a mano persiste y no la pisa la cola ({src})")
                 png.unlink()
 
-            page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
+            page.goto(f"http://localhost:{PORT}/index.html#/c/marvel/todo")
             page.wait_for_selector("[data-card]")
             page.fill("#q", "x-men'97")
             page.click("[data-card]:has-text(\"X-Men'97\")")
@@ -111,7 +118,7 @@ try:
             page.wait_for_selector("[data-season]")
             check(page.locator("text=Audio Latino e Inglés").count() >= 1, "Black Clover muestra audio latino e inglés")
             check(page.locator("text=1080p").count() >= 1, "Black Clover muestra 1080p")
-            page.goto(f"http://localhost:{PORT}/index.html#/c/dc")
+            page.goto(f"http://localhost:{PORT}/index.html#/c/dc/todo")
             page.wait_for_selector("[data-card]")
             page.click("[data-card]:has-text('Arrow')")
             page.wait_for_selector(".sthumb", timeout=10000)
@@ -144,7 +151,7 @@ try:
                 check(page.locator("[data-prow]").count() >= 1, "Pendientes lista títulos incompletos")
                 page.screenshot(path=str(SHOTS / "dark-pendientes.png"))
                 # Filtros y orden
-                page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
+                page.goto(f"http://localhost:{PORT}/index.html#/c/marvel/todo")
                 page.wait_for_selector("[data-card]")
                 total = page.locator("[data-card]").count()
                 page.click("[data-estado=incompletas]")

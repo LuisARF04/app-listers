@@ -1,8 +1,8 @@
 import { parseLst, decodeBytes } from './parser.js';
-import { buildCatalog, searchItems } from './catalog.js';
+import { buildCatalog, CATALOG_VERSION, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { esc, COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
-import { sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
+import { esc, COLLECTIONS, homeView, collectionView, foldersView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
+import { foldersOf, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
 import { importLst } from './importer.js';
 import { createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
 import { APP_VERSION } from './version.js';
@@ -61,10 +61,29 @@ function toast(msg) {
 async function firstRun() {
   const manifest = await (await fetch('lists/manifest.json')).json();
   for (const [key, path] of Object.entries(manifest)) {
-    const buf = await (await fetch(path)).arrayBuffer();
-    const items = buildCatalog(parseLst(decodeBytes(buf)).root, key);
-    await store.saveCollection(key, items, { fileName: path.split('/').pop(), loadedAt: Date.now() });
+    const text = decodeBytes(await (await fetch(path)).arrayBuffer());
+    await store.saveCollection(key, buildCatalog(parseLst(text).root, key), { fileName: path.split('/').pop(), loadedAt: Date.now(), catalogVersion: CATALOG_VERSION });
+    await store.setRaw(key, text);
   }
+}
+
+// Listados guardados con una versión anterior del catálogo: se reconstruyen desde su texto original
+// (o desde el listado incluido en la app, si es ese mismo archivo). Si no se puede, se pide volver a cargarlo.
+async function upgradeCatalog() {
+  const stale = [];
+  let manifest = {};
+  try { manifest = await (await fetch('lists/manifest.json')).json(); } catch { /* sin listados incluidos */ }
+  for (const [key, col] of Object.entries(await store.loadAll())) {
+    if (col.meta?.catalogVersion === CATALOG_VERSION) continue;
+    let text = await store.getRaw(key);
+    const path = manifest[key];
+    if (!text && path && path.split('/').pop() === col.meta?.fileName) {
+      try { text = decodeBytes(await (await fetch(path)).arrayBuffer()); await store.setRaw(key, text); } catch { /* nada */ }
+    }
+    if (!text) { stale.push(key); continue; }
+    await store.saveCollection(key, buildCatalog(parseLst(text).root, key), { ...col.meta, catalogVersion: CATALOG_VERSION });
+  }
+  return stale;
 }
 
 const darkMq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -101,6 +120,18 @@ async function boot() {
     app.innerHTML = '<main><p class="empty">Preparando tu catálogo…</p></main>';
     try { await firstRun(); } catch (e) { app.innerHTML = `<main><p class="empty">No se pudieron leer los listados incluidos. ${e.message}</p></main>`; return; }
     ctx.collections = await store.loadAll();
+  } else if (Object.values(ctx.collections).some((c) => c.meta?.catalogVersion !== CATALOG_VERSION)) {
+    ctx.staleLists = await upgradeCatalog();
+    ctx.collections = await store.loadAll();
+    // Los títulos que ahora tienen nombre alternativo vuelven a buscar carátula y ficha si antes no encontraron nada.
+    for (const it of allItems().filter((i) => i.altTitle)) {
+      if ((await store.getCover(it.id))?.source === 'none') await store.clearCover(it.id);
+      if ((await store.getDetails(it.id))?.empty) await store.clearDetails(it.id);
+    }
+    if (ctx.staleLists.length) {
+      const names = ctx.staleLists.map((k) => COLLECTIONS.find((c) => c.key === k)?.name ?? k).join(', ');
+      setTimeout(() => toast(`Vuelve a cargar el .lst de ${names} para aplicar las mejoras`), 800);
+    }
   }
   addEventListener('hashchange', route);
   route();
@@ -132,17 +163,39 @@ function route() {
   const h = location.hash || '#/';
   let m;
   if (!h.startsWith('#/i/')) ctx.backTo = h.startsWith('#/ajustes') ? null : h;
-  if ((m = h.match(/^#\/c\/(\w+)/))) {
+  if ((m = h.match(/^#\/c\/(\w+)(?:\/(todo|f\/(.+)))?$/))) {
     const def = COLLECTIONS.find((c) => c.key === m[1]);
     if (!def) return go('#/');
-    const items = ctx.collections[def.key]?.items ?? [];
-    const st = (ctx.colState[def.key] ??= {});
-    app.innerHTML = collectionView(def, st);
+    const all = ctx.collections[def.key]?.items ?? [];
+    const folders = foldersOf(all);
+    const folderName = m[3] ? decodeURIComponent(m[3]) : null;
+    // Colecciones con subcarpetas (Marvel, DC…): primero se eligen las carpetas.
+    if (!m[2] && folders.length > 1) {
+      app.innerHTML = foldersView(def, folders);
+      queue.enqueue(all);
+      paintCovers(app);
+      const gq = app.querySelector('#q'), out = app.querySelector('#results'), list = app.querySelector('#folders');
+      gq.addEventListener('input', () => {
+        const q = gq.value.trim();
+        out.hidden = !q; list.hidden = !!q;
+        if (!q) return;
+        out.innerHTML = gridHtml(searchItems(all, q), viewOpts({ flat: true }));
+        paintCovers(out);
+      });
+      return;
+    }
+    const folder = folderName ? folders.find((f) => f.name === folderName) : null;
+    if (folderName && !folder) return go(`#/c/${def.key}`);
+    const items = folder ? folder.items : all;
+    const stKey = folder ? `${def.key}/${folder.name}` : def.key;
+    const st = (ctx.colState[stKey] ??= {});
+    const back = m[2] && folders.length > 1 ? `#/c/${def.key}` : '#/';
+    app.innerHTML = collectionView(folder ? { ...def, name: folder.name } : def, st, back);
     queue.enqueue(items, { first: true }); // lo que estás viendo se busca primero
     const res = app.querySelector('#results');
     const draw = () => {
       const list = sortItems(filterItems(searchItems(items, st.q ?? ''), st, ctx.watch), st.sort);
-      res.innerHTML = gridHtml(list, viewOpts({ flat: !!st.sort }));
+      res.innerHTML = gridHtml(list, viewOpts({ flat: !!st.sort || !!folder }));
       paintCovers(res);
     };
     app.querySelector('#q').addEventListener('input', (e) => { st.q = e.target.value; draw(); });

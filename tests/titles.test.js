@@ -92,3 +92,25 @@ test('parseNsp: names without title id', () => {
   assert.equal(parseNsp('Grand Theft Auto San Andreas - The Definitive Edition [010065A014024000][v0](nsw2u.xyz).nsp').base,
     'Grand Theft Auto San Andreas - The Definitive Edition');
 });
+
+test('fileTitle: nombre del título según el archivo (otro idioma o nombre completo)', async () => {
+  const { fileTitle } = await import('../www/js/titles.js');
+  const cases = {
+    'The Incredible Hulk [2008] [Dual Audio] [BRrip 1080p].mkv': 'The Incredible Hulk',
+    'Los Vengadores [2012] [Dual Audio] [BDrip 1080p].mkv': 'Los Vengadores',
+    'Iron Man 2 [2010] [Dual Audio] [BRrip 1080p].mkv': 'Iron Man 2',
+    'Captain America_ The First Avenger [2011] [Dual Audio] [BRrip 1080p].mkv': 'Captain America: The First Avenger',
+    'Superman 2025 IMAX WEB-DL 1080p.mkv': 'Superman',
+    'Supergirl (2026) WEB-DL Dual 1080p.mkv': 'Supergirl',
+    'Peacemaker S01E01 MAX WEB-DL 1080p Latino WWW.GDRIVELatinoHD.NET.mkv': 'Peacemaker',
+    'Rent.a.Girlfriend.S04.E01.CR.WEB-DL.1080P.LMHD.mkv': 'Rent a Girlfriend',
+    'Rent-a-Girlfriend.S01.E01.CR.WEB-DL.1080P.LMHD.mkv': 'Rent-a-Girlfriend',
+    'Detective Conan - 0001 [HD].mkv': 'Detective Conan',
+    '[APTX-Fansub] Magic Kaito 2010 - 01 FHD [B5CFD8B6].mp4': 'Magic Kaito',
+    'It Takes Two [010092A0172E4000][v0].nsp': 'It Takes Two',
+    'Marvel One-Shot_El Consultor (2011).mkv': 'Marvel One-Shot: El Consultor',
+    'Arrow - S01E01 - Piloto (x264 1080p NF WEB-DL audio es-419 en subt es-419) [GDriveLatinoHD].mkv': 'Arrow',
+  };
+  for (const [name, want] of Object.entries(cases)) assert.equal(fileTitle(name), want, name);
+  assert.equal(fileTitle('PzN5DVt.png'), null, 'las imágenes no cuentan');
+});

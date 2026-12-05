@@ -174,3 +174,25 @@ test('«en emisión» en la carpeta: estado airing, mismo id, calidad y audio po
   assert.equal(by['Serie G'].status, 'airing');
   assert.equal(by['Serie G'].seasons[0].airing, true);
 });
+
+test('altTitle: nombre del archivo cuando no coincide con el de la carpeta', () => {
+  const text = [
+    'Marvel\\Hulk [2008] [HD]\\',
+    '   The Incredible Hulk [2008] [Dual Audio] [BRrip 1080p].mkv     10',
+    '   The Incredible Hulk [2008] [Dual Audio] [BRrip 1080p].jpg     1',
+    'Marvel\\Thor [2011] [HD]\\',
+    '   Thor [2011] [Dual Audio] [BRrip 1080p].mkv     10',
+    'Marvel\\Iron-Man [2008] [HD]\\',
+    '   Iron Man [2008] [Dual Audio].mkv     10',
+    'total files 4    total size 31',
+  ].join('\n');
+  const by = Object.fromEntries(buildCatalog(parseLst(text).root, 'marvel').map((i) => [i.title, i]));
+  assert.equal(by.Hulk.altTitle, 'The Incredible Hulk');
+  assert.equal(by.Thor.altTitle, undefined);
+  assert.equal(by['Iron-Man'].altTitle, undefined, 'guion o espacio da igual');
+});
+
+test('altTitle: no se usa un trozo del nombre de la carpeta', () => {
+  const text = ['Assassins Creed The Rebel Collection\\', '   Assassins 1080p.nsp     10', 'total files 1    total size 10'].join('\n');
+  assert.equal(buildCatalog(parseLst(text).root, 'juegos')[0].altTitle, undefined);
+});

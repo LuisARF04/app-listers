@@ -104,3 +104,10 @@ test('copia de seguridad: exporta tema, vistos, favoritos y carátulas manuales,
   assert.deepEqual(await b.getCover('x'), { blob: 'IMG', source: 'manual' });
   await assert.rejects(b.importBackup({ app: 'otra' }, async () => ''), /no-es-copia/);
 });
+
+test('guarda el texto original del listado para poder reconstruirlo', async () => {
+  const s = createStore(memoryAdapter());
+  assert.equal(await s.getRaw('dc'), null);
+  await s.setRaw('dc', 'TXT');
+  assert.equal(await s.getRaw('dc'), 'TXT');
+});

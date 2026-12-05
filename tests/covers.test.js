@@ -444,3 +444,11 @@ test('la carátula guarda la referencia del resultado (para que la ficha salga d
   await q.idle();
   assert.equal((await store.getCover('marvel:Loki:')).ref, 42);
 });
+
+test('si no hay resultado con el nombre de la carpeta, prueba con el nombre del archivo', async () => {
+  const f = fake({ 'https://v3.sg.media-imdb.com/suggestion/x/The%20Incredible%20Hulk%202008.json': res({ d: [{ l: 'The Incredible Hulk', y: 2008, qid: 'movie', i: { imageUrl: 'https://m/H._V1_.jpg' } }] }) });
+  const hulk = { ...it('marvel', 'movie', 'Hulk', 2008), altTitle: 'The Incredible Hulk' };
+  assert.equal((await findCoverUrl(hulk, f)).url, 'https://m/H._V1_QL80_UX500_.jpg');
+  const c = await searchCandidates(hulk, f);
+  assert.equal(c[0].title, 'The Incredible Hulk');
+});

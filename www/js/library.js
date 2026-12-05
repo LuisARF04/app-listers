@@ -76,3 +76,16 @@ export function searchAll(collections, query) {
   if (!query.trim()) return [];
   return searchItems(Object.values(collections).flatMap((c) => c.items ?? []), query);
 }
+
+// Subcarpetas de una colección (p. ej. MCU, X-Men…), en el orden del listado.
+export function foldersOf(items) {
+  const map = new Map();
+  for (const it of items) {
+    if (!it.group) continue;
+    if (!map.has(it.group)) map.set(it.group, { name: it.group, items: [], bytes: 0 });
+    const f = map.get(it.group);
+    f.items.push(it);
+    f.bytes += it.bytes;
+  }
+  return [...map.values()];
+}

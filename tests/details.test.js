@@ -133,3 +133,9 @@ test('la cola descarga fichas, no repite las guardadas y deja sin guardar si no 
   await off.idle();
   assert.equal(await store.getDetails('marvel:Otro'), null);
 });
+
+test('ficha: si no hay datos con el nombre de la carpeta, usa el del archivo', async () => {
+  const f = fake({ [EN + 'The_Incredible_Hulk_(2008_film)']: res({ type: 'standard', title: 'The Incredible Hulk (2008 film)', description: '2008 film', extract: 'Bruce Banner.' }) });
+  const d = await fetchDetails({ ...it({ collection: 'marvel', title: 'Hulk', year: 2008 }), altTitle: 'The Incredible Hulk' }, null, f);
+  assert.equal(d.synopsis, 'Bruce Banner.');
+});

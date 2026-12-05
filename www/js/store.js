@@ -87,6 +87,8 @@ export function createStore(kv) {
     async setTheme(t) {
       await kv.set('theme', t);
     },
+    async setRaw(col, text) { await kv.set(`raw:${col}`, text); },
+    async getRaw(col) { return (await kv.get(`raw:${col}`)) ?? null; },
     async setDetails(id, d) { await kv.set(`det:${id}`, d); },
     async getDetails(id) { return (await kv.get(`det:${id}`)) ?? null; },
     async clearDetails(id) { await kv.del(`det:${id}`); },

@@ -52,6 +52,13 @@ export function refFromCover(c) {
 }
 
 export async function fetchDetails(item, ref, fetcher) {
+  const d = await fetchDetailsFor(item, ref, fetcher);
+  if (!d.empty || !item.altTitle) return d;
+  // Nada con el nombre de la carpeta: se prueba con el del archivo.
+  try { return await fetchDetailsFor({ ...item, title: item.altTitle }, ref, fetcher); } catch { return d; }
+}
+
+async function fetchDetailsFor(item, ref, fetcher) {
   let answered = 0, errors = 0;
   const get = async (url, opts) => {
     try { const j = await req(fetcher, url, opts); answered++; return j; }

@@ -216,7 +216,14 @@ function pick(list, item) {
   return (item.year && ok.find((c) => c.year === item.year)) || ok[0];
 }
 
-export async function findCoverUrl(item, fetcher, { skip, onResult } = {}) {
+export async function findCoverUrl(item, fetcher, opts = {}) {
+  const first = await findCoverUrlFor(item, fetcher, opts);
+  if (first || !item.altTitle) return first;
+  // Nada con el nombre de la carpeta: se prueba con el nombre que trae el archivo (a menudo el otro idioma).
+  try { return await findCoverUrlFor({ ...item, title: item.altTitle }, fetcher, opts); } catch { return null; }
+}
+
+async function findCoverUrlFor(item, fetcher, { skip, onResult } = {}) {
   const chain = coverSourcesFor(item);
   if (!chain.length) return null;
   let answered = false;
@@ -258,8 +265,10 @@ export async function findSeasonCover(item, number, fetcher) {
 // Varias coincidencias de todas las fuentes, para elegir la carátula a mano.
 export async function searchCandidates(item, fetcher) {
   const all = [];
-  for (const name of coverSourcesFor(item)) {
-    try { all.push(...(await SOURCES[name](item, fetcher, 5))); } catch { /* esa fuente no responde */ }
+  for (const it of [item, ...(item.altTitle ? [{ ...item, title: item.altTitle }] : [])]) {
+    for (const name of coverSourcesFor(it)) {
+      try { all.push(...(await SOURCES[name](it, fetcher, 5))); } catch { /* esa fuente no responde */ }
+    }
   }
   const seen = new Set();
   return all.filter((c) => (seen.has(c.url) ? false : seen.add(c.url)))

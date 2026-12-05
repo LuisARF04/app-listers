@@ -168,8 +168,32 @@ export function filtersHtml(st = {}) {
   </div>`;
 }
 
-export function collectionView(def, st = {}) {
+export function foldersView(def, folders) {
+  const total = folders.reduce((n, f) => n + f.items.length, 0);
+  const rows = folders.map((f) => {
+    const years = f.items.map((i) => i.year).filter(Boolean);
+    const span = years.length ? (Math.min(...years) === Math.max(...years) ? `${Math.min(...years)}` : `${Math.min(...years)}-${Math.max(...years)}`) : '';
+    const first = f.items.find((i) => i.kind !== 'tool') ?? f.items[0];
+    const g = generatedCover(first.title, first.kind);
+    return `<a class="frow" href="#/c/${def.key}/f/${encodeURIComponent(f.name)}" data-folder>
+      <div class="poster fthumb" data-cover="${esc(first.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(generatedCover(f.name.replace(/^(Marvel'?s|DC)\s+/i, ''), 'movie').initials)}</span></div>
+      <span class="hname">${esc(f.name)}<small>${[plural(f.items.length, 'título', 'títulos'), span, fmtBytes(f.bytes)].filter(Boolean).join(' · ')}</small></span>
+      ${icon('chev')}</a>`;
+  }).join('');
   return `${bar({ title: def.name, back: '#/' })}<main>
+    <div class="search"><input id="q" type="search" inputmode="search" enterkeyhint="search" autocomplete="off"
+      placeholder="Buscar en ${esc(def.name)}" aria-label="Buscar en ${esc(def.name)}"></div>
+    <div id="results" hidden></div>
+    <div id="folders">
+      <nav class="group">${rows}</nav>
+      <nav class="group gap"><a class="frow" href="#/c/${def.key}/todo" data-folder-all>
+        <span class="hico" style="--h:${def.hue}">${icon(def.icon)}</span>
+        <span class="hname">Ver todo<small>${plural(total, 'título', 'títulos')} de todas las carpetas</small></span>${icon('chev')}</a></nav>
+    </div></main>`;
+}
+
+export function collectionView(def, st = {}, back = '#/') {
+  return `${bar({ title: def.name, back })}<main>
     <div class="search"><input id="q" type="search" inputmode="search" enterkeyhint="search" autocomplete="off"
       placeholder="Buscar en ${esc(def.name)}" value="${esc(st.q ?? '')}" aria-label="Buscar en ${esc(def.name)}"></div>
     ${filtersHtml(st)}

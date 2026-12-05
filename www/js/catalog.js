@@ -1,5 +1,5 @@
 // Convierte el árbol de un listado (parser.js) en la lista de elementos del catálogo.
-import { cleanTitle, parseEpisode, parseNsp } from './titles.js';
+import { cleanTitle, parseEpisode, parseNsp, fileTitle } from './titles.js';
 import { mediaInfo, isAiring } from './media.js';
 const EMISION = /\s*[\[(]?\s*en\s+emisi[oó]n\s*[\])]?/gi;
 const noMark = (n) => n.replace(EMISION, '').trim();
@@ -88,6 +88,24 @@ function seasonsOf(dir, titleSeason) {
   return seasons;
 }
 
+const key = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+// El nombre más repetido entre los archivos, si es distinto del de la carpeta (sirve para buscar en el otro idioma).
+function altTitleOf(title, files) {
+  const count = new Map();
+  for (const f of files) {
+    const t = fileTitle(f.name);
+    if (t) count.set(t, (count.get(t) ?? 0) + 1);
+  }
+  const best = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!best || key(best) === key(title)) return undefined;
+  // Un trozo del nombre de la carpeta («Assassins» de «Assassins Creed…») no aporta y puede confundir.
+  const words = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  const mine = new Set(words(title));
+  const alt = words(best);
+  if (alt.length < mine.size && alt.every((w) => mine.has(w))) return undefined;
+  return best;
+}
+
 function baseItem(collection, kind, folderName, dir, extra = {}) {
   const c = cleanTitle(noMark(folderName));
   const files = allFiles(dir);
@@ -110,6 +128,7 @@ function baseItem(collection, kind, folderName, dir, extra = {}) {
     airing,
     media: mediaInfo(files.map((f) => f.name)),
     status: airing && status !== 'empty' ? 'airing' : status,
+    ...(kind !== 'program' && altTitleOf(c.title, files) ? { altTitle: altTitleOf(c.title, files) } : {}),
     ...extra,
   };
 }
@@ -179,6 +198,9 @@ function dedupe(items) {
   }
   return items;
 }
+
+// Sube cuando cambia lo que se calcula de cada título: los listados guardados se reconstruyen.
+export const CATALOG_VERSION = 2;
 
 export function buildCatalog(root, collection) {
   const items = [];
