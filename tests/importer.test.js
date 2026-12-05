@@ -49,3 +49,13 @@ test('importing the same listing twice gives the same item count', async () => {
   assert.equal(a.items, b.items);
   assert.equal((await store.loadCollection('juegos')).items.length, a.items);
 });
+
+test('al reemplazar una colección guarda las novedades frente al listado anterior', async () => {
+  const store = createStore(memoryAdapter());
+  await store.saveCollection('marvel', [], { fileName: 'x', loadedAt: 1 });
+  const r = await importLst({ name: 'Marvel (HD).lst', bytes: bytes('marvel') }, store, never);
+  assert.ok(r.news.added.length > 0);
+  assert.deepEqual((await store.getNews()).marvel, r.news);
+  await importLst({ name: 'Marvel (HD).lst', bytes: bytes('marvel') }, store, never);
+  assert.equal((await store.getNews()).marvel, undefined, 'sin cambios no queda novedad');
+});

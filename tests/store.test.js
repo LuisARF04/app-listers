@@ -72,3 +72,35 @@ test('flags round-trip', async () => {
   await s.setFlag('x');
   assert.equal(await s.getFlag('x'), true);
 });
+
+test('vistos, favoritos y novedades se guardan', async () => {
+  const s = createStore(memoryAdapter());
+  assert.deepEqual(await s.getWatch(), {});
+  await s.setWatch({ a: { seen: true, seasons: [] } });
+  assert.deepEqual(await s.getWatch(), { a: { seen: true, seasons: [] } });
+  assert.deepEqual(await s.getFavs(), []);
+  await s.setFavs(['a']);
+  assert.deepEqual(await s.getFavs(), ['a']);
+  await s.setNews({ dc: { added: [], grown: [] } });
+  assert.deepEqual(Object.keys(await s.getNews()), ['dc']);
+});
+
+test('copia de seguridad: exporta tema, vistos, favoritos y carátulas manuales, y las restaura', async () => {
+  const a = createStore(memoryAdapter());
+  await a.setTheme('auto');
+  await a.setWatch({ x: { seen: true, seasons: [] } });
+  await a.setFavs(['x']);
+  await a.setCover('x', { blob: 'IMG', source: 'manual' });
+  await a.setCover('y', { blob: 'AUTO', source: 'tvmaze' });
+  const toText = async (b) => `T:${b}`;
+  const data = await a.exportBackup(toText);
+  assert.deepEqual(Object.keys(data.covers), ['x']);
+  assert.equal(data.covers.x, 'T:IMG');
+  const b = createStore(memoryAdapter());
+  await b.importBackup(JSON.parse(JSON.stringify(data)), async (t) => t.slice(2));
+  assert.equal(await b.getTheme(), 'auto');
+  assert.deepEqual(await b.getFavs(), ['x']);
+  assert.deepEqual(await b.getWatch(), { x: { seen: true, seasons: [] } });
+  assert.deepEqual(await b.getCover('x'), { blob: 'IMG', source: 'manual' });
+  await assert.rejects(b.importBackup({ app: 'otra' }, async () => ''), /no-es-copia/);
+});

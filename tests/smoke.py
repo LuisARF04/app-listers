@@ -46,7 +46,7 @@ try:
             page.wait_for_selector("[data-tile]", timeout=30000)
             if theme == "light":
                 page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
-                page.click("#theme")  # alterna a claro
+                page.click("[data-theme-opt=light]")
             else:
                 check(page.locator("[data-tile]").count() == 6, "Inicio muestra 6 mosaicos")
             page.goto(f"http://localhost:{PORT}/index.html#/")
@@ -115,13 +115,54 @@ try:
             page.wait_for_function("document.querySelector('.sthumb.has-img')", timeout=20000)
             page.screenshot(path=str(SHOTS / f"{theme}-loki.png"))
 
+            if theme == "dark":
+                # Vistos, favoritos, seguir viendo
+                page.click("[data-sseen='0']")
+                page.wait_for_selector("[data-sseen='0'].on")
+                check(page.locator(".prog", has_text="1 de").count() == 1, "marcar una temporada muestra el progreso")
+                page.click("#fav")
+                page.wait_for_selector("#fav.fav")
+                page.goto(f"http://localhost:{PORT}/index.html#/")
+                page.wait_for_selector(".shelf")
+                check(page.locator("h2.sec", has_text="Seguir viendo").count() == 1, "inicio muestra Seguir viendo")
+                check(page.locator("h2.sec", has_text="Favoritos").count() == 1, "inicio muestra Favoritos")
+                page.screenshot(path=str(SHOTS / "dark-inicio-estantes.png"))
+                # Búsqueda global
+                page.fill("#gq", "arrow")
+                page.wait_for_selector("#home-results [data-card]")
+                check(page.locator("#home-body").is_hidden(), "la búsqueda global oculta el inicio")
+                page.fill("#gq", "")
+                # Pendientes
+                page.click("#pending-link")
+                page.wait_for_selector("[data-prow]")
+                check(page.locator("[data-prow]").count() >= 1, "Pendientes lista títulos incompletos")
+                page.screenshot(path=str(SHOTS / "dark-pendientes.png"))
+                # Filtros y orden
+                page.goto(f"http://localhost:{PORT}/index.html#/c/marvel")
+                page.wait_for_selector("[data-card]")
+                total = page.locator("[data-card]").count()
+                page.click("[data-estado=incompletas]")
+                page.wait_for_timeout(150)
+                check(0 < page.locator("[data-card]").count() < total, "filtro Incompletas reduce la lista")
+                page.select_option("#sort", "tamano")
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(SHOTS / "dark-filtros.png"))
+                # Copia de seguridad (en el navegador se descarga)
+                page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
+                page.wait_for_selector("#backup-export")
+                with page.expect_download() as dl:
+                    page.click("#backup-export")
+                import json
+                data = json.load(open(dl.value.path()))
+                check(data.get("app") == "lister" and data.get("favs"), "la copia incluye favoritos")
+
             page.goto(f"http://localhost:{PORT}/index.html#/c/juegos")
             page.wait_for_selector("[data-card]")
             page.click("[data-card]:has-text('Balatro')")
             page.wait_for_selector(".kv")
             check(page.locator("text=1.0.8").count() >= 1, "Balatro muestra versión 1.0.8")
             page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
-            page.wait_for_selector("#theme")
+            page.wait_for_selector("[data-theme-opt]")
             page.screenshot(path=str(SHOTS / f"{theme}-ajustes.png"))
             page.wait_for_selector("#sources-test")
             page.click("#sources-test")

@@ -22,6 +22,10 @@ const ICONS = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   gear: '<path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
 };
 export const icon = (n) => `<span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg></span>`;
 
@@ -53,7 +57,7 @@ export function chooserSheet() {
     <button class="btn ghost" data-pick="">Cancelar</button></div></div>`;
 }
 
-export function homeView(collections, { intro = false } = {}) {
+export function homeView(collections, o = {}) {
   let titles = 0, files = 0, bytes = 0;
   const rows = COLLECTIONS.map((c, i) => {
     const items = collections[c.key]?.items ?? [];
@@ -64,13 +68,44 @@ export function homeView(collections, { intro = false } = {}) {
       <span class="hname">${esc(c.name)}<small>${items.length ? `${plural(items.length, 'título', 'títulos')} · ${fmtBytes(b)}` : 'Sin listado'}</small></span>
       ${icon('chev')}</a>`;
   }).join('');
+  const news = Object.entries(o.news ?? {});
+  const newsHtml = news.length ? `<div class="news"><div class="nhead"><b>Novedades del último listado</b><button class="btn ghost" id="news-ok">Entendido</button></div>
+    ${news.map(([k, n]) => `<div class="nrow"><span>${esc(COLLECTIONS.find((c) => c.key === k)?.name ?? k)}</span><small>${[
+      n.added.length ? `${plural(n.added.length, 'título nuevo', 'títulos nuevos')}: ${n.added.slice(0, 4).map((x) => esc(x.title)).join(', ')}${n.added.length > 4 ? '…' : ''}` : '',
+      n.grown.length ? `nuevos episodios en ${n.grown.slice(0, 4).map((x) => `${esc(x.title)} (+${x.episodes})`).join(', ')}${n.grown.length > 4 ? '…' : ''}` : '',
+    ].filter(Boolean).join(' · ')}</small></div>`).join('')}</div>` : '';
   return `<header class="bar home"><h1>Lister</h1>
       <a class="icon-btn" href="#/ajustes" aria-label="Ajustes">${icon('gear')}</a></header>
-    <main class="${intro ? 'intro' : ''}">
+    <main class="${o.intro ? 'intro' : ''}">
+    <div class="search gsearch">${icon('search')}<input id="gq" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar en todo" aria-label="Buscar en todas las colecciones" value="${esc(o.query ?? '')}"></div>
+    <div id="home-results" hidden></div>
+    <div id="home-body">
+    ${newsHtml}
     <div class="stats"><div><b>${fmtN(titles)}</b><span>títulos</span></div><div><b>${fmtN(files)}</b><span>archivos</span></div><div><b>${fmtBytes(bytes)}</b><span>en total</span></div></div>
+    ${o.continueHtml ?? ''}${o.favsHtml ?? ''}
+    <h2 class="sec">Colecciones</h2>
     <nav class="group">${rows}</nav>
-    <p class="foot">${loadButton('btn ghost')}</p></main>`;
+    <nav class="group gap"><a class="hrow" href="#/pendientes" id="pending-link" style="--h:38;--i:6">
+      <span class="hico">${icon('clock')}</span>
+      <span class="hname">Pendientes<small>${o.pendingCount ? `${plural(o.pendingCount, 'título incompleto o en emisión', 'títulos incompletos o en emisión')}` : 'Todo está completo'}</small></span>${icon('chev')}</a></nav>
+    <p class="foot">${loadButton('btn ghost')}</p></div></main>`;
 }
+
+export function pendingView(groups) {
+  const body = groups.length ? groups.map(([name, list]) => `<h2 class="sec">${esc(name)} <span class="count">${list.length}</span></h2>
+    ${list.map((it) => {
+      const g = generatedCover(it.title, it.kind);
+      const what = it.status === 'empty' ? 'sin descargar'
+        : it.status === 'airing' ? 'en emisión'
+        : `${fmtN(it.emptyFiles)} sin descargar`;
+      return `<a class="crow" href="#/i/${encodeURIComponent(it.id)}" data-prow>
+        <div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(g.initials)}</span></div>
+        <div class="ctext"><b>${esc(it.title)}</b><small>${esc(subline(it))}</small></div>
+        <span class="pill warn">${what}</span></a>`;
+    }).join('')}`).join('') : '<p class="empty">Nada pendiente: todo está completo.</p>';
+  return `${bar({ title: 'Pendientes', back: '#/' })}<main>${body}</main>`;
+}
+
 
 function subline(it) {
   const bits = [];
@@ -84,21 +119,26 @@ function subline(it) {
 
 const posterInner = (g) => `<span class="art"></span><span class="init">${esc(g.initials)}</span>${icon(g.icon)}`;
 
-export function posterHtml(it) {
+export function posterHtml(it, o = {}) {
   const g = generatedCover(it.title, it.kind);
   const badge = it.status === 'empty' ? '<span class="badge empty">sin descargar</span>'
     : it.status === 'partial' ? '<span class="badge">incompleto</span>'
     : it.status === 'airing' ? '<span class="badge live">en emisión</span>' : '';
-  return `<div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">${posterInner(g)}${badge}</div>`;
+  const w = o.watch?.[it.id];
+  const p = o.progress?.(it, w);
+  const seen = w?.seen ? `<span class="seen" title="Visto">${icon('check')}</span>` : '';
+  const prog = p && p.done > 0 && p.done < p.total ? `<span class="pbar"><i style="width:${Math.round((p.done / p.total) * 100)}%"></i></span>` : '';
+  return `<div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">${posterInner(g)}${badge}${seen}${prog}</div>`;
 }
 
-export function cardHtml(it) {
+export function cardHtml(it, o = {}) {
   return `<a class="card" href="#/i/${encodeURIComponent(it.id)}" data-card>
-    ${posterHtml(it)}<h3>${esc(it.title)}</h3><div class="sub">${esc(subline(it))}</div></a>`;
+    ${posterHtml(it, o)}<h3>${esc(it.title)}</h3><div class="sub">${esc(o.withCollection ? `${COLLECTIONS.find((c) => c.key === it.collection)?.name ?? ''} · ${subline(it)}` : subline(it))}</div></a>`;
 }
 
-export function gridHtml(items) {
-  if (!items.length) return '<p class="empty">No hay resultados. Prueba con otra palabra.</p>';
+export function gridHtml(items, o = {}) {
+  if (!items.length) return `<p class="empty">${o.emptyText ?? 'No hay resultados. Prueba con otra palabra o quita filtros.'}</p>`;
+  if (o.flat) return `<div class="grid">${items.map((i) => cardHtml(i, o)).join('')}</div>`;
   const groups = new Map();
   for (const it of items) {
     const g = it.group ?? '';
@@ -107,14 +147,32 @@ export function gridHtml(items) {
   }
   return [...groups].map(([g, list]) =>
     `${g ? `<h2 class="group-title">${esc(g)}<span class="count">${list.length}</span></h2>` : ''}
-     <div class="grid">${list.map(cardHtml).join('')}</div>`).join('');
+     <div class="grid">${list.map((i) => cardHtml(i, o)).join('')}</div>`).join('');
 }
 
-export function collectionView(def, items, query = '') {
+export function shelfHtml(title, items, o = {}) {
+  if (!items.length) return '';
+  return `<h2 class="sec">${esc(title)}</h2><div class="shelf">${items.map((i) => cardHtml(i, o)).join('')}</div>`;
+}
+
+const ESTADOS = [['', 'Todo'], ['completas', 'Completas'], ['incompletas', 'Incompletas'], ['emision', 'En emisión'], ['porver', 'Por ver'], ['vistas', 'Vistas']];
+const ORDENES = [['', 'Orden del listado'], ['nombre', 'Nombre'], ['anio', 'Año, recientes primero'], ['tamano', 'Tamaño, mayores primero']];
+
+export function filtersHtml(st = {}) {
+  return `<div class="filters">
+    <select id="sort" class="select" aria-label="Ordenar">${ORDENES.map(([v, l]) => `<option value="${v}"${(st.sort ?? '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+    ${ESTADOS.map(([v, l]) => `<button class="chip${(st.estado ?? '') === v ? ' on' : ''}" data-estado="${v}">${l}</button>`).join('')}
+    <button class="chip${st.hd ? ' on' : ''}" data-toggle="hd">1080p</button>
+    <button class="chip${st.latino ? ' on' : ''}" data-toggle="latino">Latino</button>
+  </div>`;
+}
+
+export function collectionView(def, st = {}) {
   return `${bar({ title: def.name, back: '#/' })}<main>
     <div class="search"><input id="q" type="search" inputmode="search" enterkeyhint="search" autocomplete="off"
-      placeholder="Buscar en ${esc(def.name)}" value="${esc(query)}" aria-label="Buscar en ${esc(def.name)}"></div>
-    <div id="results">${gridHtml(items)}</div></main>`;
+      placeholder="Buscar en ${esc(def.name)}" value="${esc(st.q ?? '')}" aria-label="Buscar en ${esc(def.name)}"></div>
+    ${filtersHtml(st)}
+    <div id="results"></div></main>`;
 }
 
 export function seasonTitle(s) {
@@ -126,14 +184,16 @@ export function seasonTitle(s) {
 export const mediaText = (m) => [m?.qualities?.join(' / '), m?.audio?.length ? `Audio ${m.audio.join(' e ')}` : ''].filter(Boolean).join(' · ');
 export const seasonCoverId = (it, s) => `${it.id}#s${s.number ?? 0}`;
 
-function seasonHtml(s, it) {
+function seasonHtml(s, it, idx = 0, w = null) {
+  const done = !!(w?.seen || w?.seasons?.includes(idx));
   const g = generatedCover(it.title, it.kind);
   const showThumb = it.kind === 'series' && it.seasons.length > 1 && s.number != null;
   const thumb = showThumb
     ? `<div class="poster sthumb" data-cover="${esc(seasonCoverId(it, s))}" data-fallback="${esc(it.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(String(s.number))}</span></div>` : '';
   const media = mediaText(s.media);
   return `<section class="season${showThumb ? ' withthumb' : ''}" data-season>${thumb}<div class="sbody">
-    <h3>${esc(seasonTitle(s))}</h3>
+    <div class="shead"><h3>${esc(seasonTitle(s))}</h3>
+      ${it.seasons.length > 1 ? `<button class="tick${done ? ' on' : ''}" data-sseen="${idx}" aria-pressed="${done}" aria-label="Marcar ${esc(seasonTitle(s))} como vista">${icon('check')}</button>` : ''}</div>
     <div class="meta"><span>${plural(s.episodes, 'episodio', 'episodios')}</span><span>${fmtBytes(s.bytes)}</span>
       ${s.airing ? '<span class="pill warn">en emisión</span>' : s.emptyFiles ? `<span class="pill warn">${fmtN(s.emptyFiles)} sin descargar</span>` : s.episodes ? '<span class="pill">completa</span>' : ''}</div>
     ${media ? `<div class="meta"><span>${esc(media)}</span></div>` : ''}
@@ -141,7 +201,9 @@ function seasonHtml(s, it) {
   </div></section>`;
 }
 
-export function itemView(it, backHref) {
+export function itemView(it, backHref, o = {}) {
+  const w = o.watch;
+  const p = o.progress ?? { done: 0, total: 1 };
   const g = generatedCover(it.title, it.kind);
   const facts = [it.years ?? it.year, it.group, mediaText(it.media), it.version && `v${it.version}`, plural(it.files, 'archivo', 'archivos'), fmtBytes(it.bytes)]
     .filter(Boolean).map((f) => `<span>${esc(f)}</span>`).join('');
@@ -154,8 +216,13 @@ export function itemView(it, backHref) {
   return `${bar({ title: it.title, back: backHref })}<main>
     <div class="hero"><div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">${posterInner(g)}</div>
       <div><h2>${esc(it.title)}</h2><div class="facts">${facts}</div><p>${status}</p></div></div>
-    <p><button class="btn ghost" id="cover-change">Cambiar carátula</button></p>
-    ${det}${it.seasons.map((x) => seasonHtml(x, it)).join('')}</main>`;
+    <div class="actions">
+      <button class="btn${w?.seen ? '' : ' ghost'}" id="seen" aria-pressed="${!!w?.seen}">${icon('check')}${w?.seen ? 'Visto' : 'Marcar como visto'}</button>
+      <button class="btn ghost${o.fav ? ' fav' : ''}" id="fav" aria-pressed="${!!o.fav}" aria-label="Favorito">${icon('star')}${o.fav ? 'Favorito' : 'Añadir a favoritos'}</button>
+      <button class="btn ghost" id="cover-change">Cambiar carátula</button>
+    </div>
+    ${p.total > 1 ? `<div class="prog"><span>${p.done} de ${p.total} temporadas vistas</span><span class="updbar"><i style="width:${Math.round((p.done / p.total) * 100)}%"></i></span></div>` : ''}
+    ${det}${it.seasons.map((x, i) => seasonHtml(x, it, i, w)).join('')}</main>`;
 }
 
 export function coverSheet({ canSearch, candidates, message }) {
@@ -202,8 +269,9 @@ export function settingsView({ theme, collections, progress, coverCounts, versio
   return `${bar({ title: 'Ajustes', back: '#/' })}<main>
     <h2 class="sec">Apariencia</h2>
     <div class="group">
-      <div class="row"><div>Tema<small>${theme === 'dark' ? 'Oscuro' : 'Claro'}</small></div>
-        <button class="btn ghost" id="theme">Usar ${theme === 'dark' ? 'claro' : 'oscuro'}</button></div>
+      <div class="row col"><div>Tema<small>Automático sigue el modo del teléfono</small></div>
+        <div class="seg" role="radiogroup" aria-label="Tema">${[['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([v, l]) =>
+          `<button role="radio" aria-checked="${theme === v}" class="${theme === v ? 'on' : ''}" data-theme-opt="${v}">${l}</button>`).join('')}</div></div>
     </div>
     <h2 class="sec">Catálogo</h2>
     <div class="group">
@@ -217,6 +285,13 @@ export function settingsView({ theme, collections, progress, coverCounts, versio
       <div class="row col"><div>Fuentes<small>Comprueba qué servicios responden desde tu conexión.</small>
         <div id="sources-result" class="srcs">${healthHtml(health)}</div></div>
         <button class="btn ghost" id="sources-test">Probar conexión</button></div>
+    </div>
+    <h2 class="sec">Copia de seguridad</h2>
+    <div class="group">
+      <div class="row"><div>Guardar copia<small>Vistos, favoritos, tema y carátulas que elegiste tú</small></div>
+        <button class="btn ghost" id="backup-export">Exportar</button></div>
+      <div class="row"><div>Restaurar copia<small>Abre un archivo de copia de Lister</small></div>
+        <label class="btn ghost" for="backup-file">Importar</label><input id="backup-file" type="file" accept=".json,application/json" hidden></div>
     </div>
     <h2 class="sec">Aplicación</h2>
     <div class="group">

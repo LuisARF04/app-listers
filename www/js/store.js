@@ -87,5 +87,26 @@ export function createStore(kv) {
     async setTheme(t) {
       await kv.set('theme', t);
     },
+    async getWatch() { return (await kv.get('watch')) ?? {}; },
+    async setWatch(w) { await kv.set('watch', w); },
+    async getFavs() { return (await kv.get('favs')) ?? []; },
+    async setFavs(f) { await kv.set('favs', f); },
+    async getNews() { return (await kv.get('news')) ?? {}; },
+    async setNews(n) { await kv.set('news', n); },
+    // Copia de seguridad: lo que no se puede volver a sacar de los listados ni de internet.
+    async exportBackup(blobToText) {
+      const covers = {};
+      for (const [id, c] of Object.entries(await this.loadAllCovers())) {
+        if (c?.source === 'manual' && c.blob) covers[id] = await blobToText(c.blob);
+      }
+      return { app: 'lister', version: 1, createdAt: Date.now(), theme: await this.getTheme(), watch: await this.getWatch(), favs: await this.getFavs(), covers };
+    },
+    async importBackup(data, textToBlob) {
+      if (data?.app !== 'lister') throw new Error('no-es-copia');
+      if (data.theme) await this.setTheme(data.theme);
+      if (data.watch) await this.setWatch(data.watch);
+      if (data.favs) await this.setFavs(data.favs);
+      for (const [id, t] of Object.entries(data.covers ?? {})) await this.setCover(id, { blob: await textToBlob(t), source: 'manual' });
+    },
   };
 }

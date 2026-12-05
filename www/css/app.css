@@ -125,3 +125,40 @@ main{padding:0 16px}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:90vw;background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:500;z-index:30;animation:enter .2s var(--ease);box-shadow:0 8px 24px rgb(0 0 0 / .25)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Biblioteca: búsqueda global, estanterías, filtros, vistos */
+.gsearch{position:relative;top:auto;padding-top:4px}
+.gsearch>.ico{position:absolute;left:12px;top:14px;color:var(--mute)}
+.gsearch>.ico svg{width:18px;height:18px}
+.gsearch input{padding-left:38px}
+.shelf{display:grid;grid-auto-flow:column;grid-auto-columns:104px;gap:10px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px 4px;scroll-snap-type:x proximity}
+.shelf .card{scroll-snap-align:start}
+.group.gap{margin-top:10px}
+.filters{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 6px;padding:0 16px 4px;align-items:center}
+.chip{flex:none;height:32px;padding:0 12px;border-radius:999px;border:0;background:var(--surface);color:var(--fg);font-size:13px;font-weight:500;cursor:pointer;transition:background .15s,transform .15s}
+.chip:active{transform:scale(.95)}
+.chip.on{background:var(--fg);color:var(--bg)}
+.select{flex:none;height:32px;padding:0 10px;border-radius:999px;border:0;background:var(--surface);color:var(--fg);font:inherit;font-size:13px;font-weight:500}
+.seen{position:absolute;right:6px;top:6px;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#16171a;display:grid;place-items:center}
+.seen svg{width:14px;height:14px;stroke-width:2.6}
+.pbar{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgb(0 0 0 / .45)}
+.pbar i{display:block;height:100%;background:var(--acc)}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.actions .ico svg{width:17px;height:17px}
+.btn.fav{color:var(--acc)}
+.btn.fav svg{fill:currentColor}
+.prog{font-size:13px;color:var(--mute);margin:0 0 6px}
+.shead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.tick{flex:none;width:30px;height:30px;border-radius:50%;border:1.5px solid var(--line);background:transparent;color:transparent;display:grid;place-items:center;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+.tick:active{transform:scale(.9)}
+.tick svg{width:16px;height:16px;stroke-width:2.4}
+.tick.on{background:var(--acc);border-color:var(--acc);color:#16171a}
+.news{background:color-mix(in srgb,var(--acc) 12%,var(--surface));border-radius:var(--r);padding:12px 14px;margin:0 0 14px}
+.nhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.nhead b{font-weight:600;font-size:14px}
+.nrow{padding:6px 0;font-size:14px}.nrow small{display:block;color:var(--mute);font-size:12.5px}
+.seg{display:flex;background:var(--raise);border-radius:10px;padding:3px;margin-top:10px;width:100%}
+.seg button{flex:1;height:32px;border:0;border-radius:8px;background:transparent;color:var(--fg);font-size:13px;font-weight:500;cursor:pointer}
+.seg button.on{background:var(--surface);box-shadow:0 1px 3px rgb(0 0 0 / .2)}
+.row.col{flex-direction:column;align-items:stretch}
+.row.col>.btn{align-self:flex-start}

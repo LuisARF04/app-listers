@@ -1,0 +1,78 @@
+// Lógica de la biblioteca: novedades, orden, filtros, pendientes, vistos y tema.
+import { searchItems } from './catalog.js';
+
+const eps = (it) => (it.seasons?.length ? it.seasons.reduce((s, x) => s + (x.episodes ?? 0), 0) : it.files ?? 0);
+
+export function diffCollections(oldItems, newItems) {
+  if (!oldItems) return { added: [], grown: [] };
+  const before = new Map(oldItems.map((i) => [i.id, i]));
+  const added = [], grown = [];
+  for (const it of newItems) {
+    const o = before.get(it.id);
+    if (!o) { if (it.kind !== 'tool') added.push({ id: it.id, title: it.title }); continue; }
+    const d = eps(it) - eps(o);
+    if (it.kind === 'series' && d > 0) grown.push({ id: it.id, title: it.title, episodes: d });
+  }
+  return { added, grown };
+}
+
+export function sortItems(items, by) {
+  const l = [...items];
+  if (by === 'nombre') l.sort((a, b) => a.title.localeCompare(b.title, 'es', { sensitivity: 'base', numeric: true }));
+  else if (by === 'anio') l.sort((a, b) => (b.year ?? -1) - (a.year ?? -1));
+  else if (by === 'tamano') l.sort((a, b) => b.bytes - a.bytes);
+  return l;
+}
+
+const isSeen = (it, watch) => !!watch?.[it.id]?.seen;
+
+export function filterItems(items, f = {}, watch = {}) {
+  return items.filter((it) => {
+    if (f.estado === 'completas' && it.status !== 'complete') return false;
+    if (f.estado === 'incompletas' && it.status !== 'partial' && it.status !== 'empty') return false;
+    if (f.estado === 'emision' && it.status !== 'airing') return false;
+    if (f.estado === 'vistas' && !isSeen(it, watch)) return false;
+    if (f.estado === 'porver' && isSeen(it, watch)) return false;
+    if (f.hd && !it.media?.qualities?.some((q) => q === '1080p' || q === '4K')) return false;
+    if (f.latino && !it.media?.audio?.includes('Latino')) return false;
+    return true;
+  });
+}
+
+export const pendingItems = (items) =>
+  items.filter((it) => it.kind !== 'tool' && ['partial', 'empty', 'airing'].includes(it.status));
+
+const parts = (it) => (it.kind === 'series' && it.seasons.length ? it.seasons.length : 1);
+
+export function progressOf(it, w) {
+  const total = parts(it);
+  if (!w) return { done: 0, total };
+  if (w.seen) return { done: total, total };
+  return { done: total > 1 || it.kind === 'series' ? (w.seasons ?? []).filter((i) => i < total).length : 0, total };
+}
+
+export function toggleSeen(it, w) {
+  const seen = !w?.seen;
+  return { seen, seasons: seen ? Array.from({ length: parts(it) }, (_, i) => i) : [] };
+}
+
+export function toggleSeason(it, w, index) {
+  const set = new Set(w?.seen ? Array.from({ length: parts(it) }, (_, i) => i) : w?.seasons ?? []);
+  if (set.has(index)) set.delete(index); else set.add(index);
+  const seasons = [...set].sort((a, b) => a - b);
+  return { seen: seasons.length === parts(it), seasons };
+}
+
+export function continueWatching(items, watch = {}) {
+  return items.filter((it) => {
+    const p = progressOf(it, watch[it.id]);
+    return p.done > 0 && p.done < p.total;
+  });
+}
+
+export const resolveTheme = (pref, systemDark) => (pref === 'auto' ? (systemDark ? 'dark' : 'light') : pref);
+
+export function searchAll(collections, query) {
+  if (!query.trim()) return [];
+  return searchItems(Object.values(collections).flatMap((c) => c.items ?? []), query);
+}

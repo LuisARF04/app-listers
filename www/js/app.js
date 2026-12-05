@@ -1,7 +1,8 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalog, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { esc, COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
+import { esc, COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
+import { sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
 import { importLst } from './importer.js';
 import { createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
 import { APP_VERSION } from './version.js';
@@ -19,7 +20,7 @@ const fetcher = hooks.intervalMs === 0 ? baseFetch : createThrottledFetcher(base
 });
 const imageLoader = hooks.imageLoader ?? makeImageLoader(baseFetch);
 const coverUrls = new Map(); // id -> URL de la carátula (una sola por carátula)
-const ctx = { collections: {}, theme: 'dark', importFiles: null, health: {} };
+const ctx = { collections: {}, theme: 'dark', importFiles: null, health: {}, watch: {}, favs: [], news: {}, colState: {} };
 let paintTimer = null;
 const queue = createCoverQueue({
   fetcher, store, concurrency: 6, imageLoader,
@@ -58,10 +59,29 @@ async function firstRun() {
   }
 }
 
+const darkMq = window.matchMedia?.('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = resolveTheme(ctx.theme, darkMq ? darkMq.matches : true);
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'dark' ? '#111214' : '#f4f4f6');
+}
+
+const viewOpts = (extra = {}) => ({ watch: ctx.watch, progress: progressOf, ...extra });
+
+async function saveWatch(id, w) {
+  ctx.watch = { ...ctx.watch, [id]: w };
+  if (!w.seen && !w.seasons.length) delete ctx.watch[id];
+  await store.setWatch(ctx.watch);
+}
+
 async function boot() {
   ctx.version = await currentVersion();
   ctx.theme = await store.getTheme();
-  document.documentElement.dataset.theme = ctx.theme;
+  applyTheme();
+  darkMq?.addEventListener?.('change', applyTheme);
+  ctx.watch = await store.getWatch();
+  ctx.favs = await store.getFavs();
+  ctx.news = await store.getNews();
   navigator.storage?.persist?.().catch(() => {});
   // Las carátulas de versiones anteriores pudieron guardarse corruptas: se vuelven a bajar una vez.
   if (!(await store.getFlag('covers-v2'))) { await store.clearAutoCovers(); await store.setFlag('covers-v2'); }
@@ -101,22 +121,58 @@ const allItems = () => Object.values(ctx.collections).flatMap((c) => c.items);
 function route() {
   const h = location.hash || '#/';
   let m;
+  if (!h.startsWith('#/i/')) ctx.backTo = h.startsWith('#/ajustes') ? null : h;
   if ((m = h.match(/^#\/c\/(\w+)/))) {
     const def = COLLECTIONS.find((c) => c.key === m[1]);
     if (!def) return go('#/');
     const items = ctx.collections[def.key]?.items ?? [];
-    app.innerHTML = collectionView(def, items);
+    const st = (ctx.colState[def.key] ??= {});
+    app.innerHTML = collectionView(def, st);
     queue.enqueue(items, { first: true }); // lo que estás viendo se busca primero
-    const q = app.querySelector('#q'), res = app.querySelector('#results');
-    q.addEventListener('input', () => { res.innerHTML = gridHtml(searchItems(items, q.value)); paintCovers(res); });
-    paintCovers(app);
+    const res = app.querySelector('#results');
+    const draw = () => {
+      const list = sortItems(filterItems(searchItems(items, st.q ?? ''), st, ctx.watch), st.sort);
+      res.innerHTML = gridHtml(list, viewOpts({ flat: !!st.sort }));
+      paintCovers(res);
+    };
+    app.querySelector('#q').addEventListener('input', (e) => { st.q = e.target.value; draw(); });
+    app.querySelector('#sort').onchange = (e) => { st.sort = e.target.value; draw(); };
+    app.querySelector('.filters').addEventListener('click', (e) => {
+      const b = e.target.closest('.chip');
+      if (!b) return;
+      if (b.dataset.estado !== undefined) {
+        st.estado = b.dataset.estado;
+        app.querySelectorAll('[data-estado]').forEach((x) => x.classList.toggle('on', x === b));
+      } else {
+        st[b.dataset.toggle] = !st[b.dataset.toggle];
+        b.classList.toggle('on', st[b.dataset.toggle]);
+      }
+      draw();
+    });
+    draw();
   } else if ((m = h.match(/^#\/i\/(.+)/))) {
     const id = decodeURIComponent(m[1]);
     const it = allItems().find((i) => i.id === id);
     if (!it) return go('#/');
-    app.innerHTML = itemView(it, `#/c/${it.collection}`);
+    const w = ctx.watch[it.id];
+    app.innerHTML = itemView(it, ctx.backTo ?? `#/c/${it.collection}`, { watch: w, progress: progressOf(it, w), fav: ctx.favs.includes(it.id) });
     queue.enqueue([it], { first: true });
     app.querySelector('#cover-change').onclick = () => openCoverSheet(it);
+    const redraw = () => { const y = scrollY; route(); scrollTo(0, y); };
+    app.querySelector('#seen').onclick = async () => { await saveWatch(it.id, toggleSeen(it, ctx.watch[it.id])); redraw(); };
+    app.querySelector('#fav').onclick = async () => {
+      ctx.favs = ctx.favs.includes(it.id) ? ctx.favs.filter((x) => x !== it.id) : [it.id, ...ctx.favs];
+      await store.setFavs(ctx.favs);
+      redraw();
+    };
+    app.querySelectorAll('[data-sseen]').forEach((b) => {
+      b.onclick = async () => { await saveWatch(it.id, toggleSeason(it, ctx.watch[it.id], Number(b.dataset.sseen))); redraw(); };
+    });
+    paintCovers(app);
+    return;
+  } else if (h.startsWith('#/pendientes')) {
+    const groups = COLLECTIONS.map((c) => [c.name, pendingItems(ctx.collections[c.key]?.items ?? [])]).filter(([, l]) => l.length);
+    app.innerHTML = pendingView(groups);
     paintCovers(app);
   } else if (h.startsWith('#/ajustes/caratulas')) {
     const filter = h.split('/')[3] ?? '';
@@ -135,17 +191,33 @@ function route() {
       ctx.coverCounts = { con: rows.filter((r) => r.state === 'descargada' || r.state === 'manual').length, total: rows.length };
       el.textContent = `${ctx.coverCounts.con} de ${ctx.coverCounts.total} con carátula`;
     });
-    app.querySelector('#theme').onclick = async () => {
-      ctx.theme = ctx.theme === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = ctx.theme;
-      await store.setTheme(ctx.theme);
-      route();
-    };
+    app.querySelectorAll('[data-theme-opt]').forEach((b) => {
+      b.onclick = async () => { ctx.theme = b.dataset.themeOpt; applyTheme(); await store.setTheme(ctx.theme); route(); };
+    });
+    app.querySelector('#backup-export').onclick = exportBackup;
+    app.querySelector('#backup-file').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importBackup(f); };
     app.querySelector('#update-check').onclick = runUpdateCheck;
     app.querySelector('#sources-test').onclick = runSourcesTest;
   } else {
-    app.innerHTML = homeView(ctx.collections, { intro: !ctx.introDone });
+    const items = allItems();
+    const byId = new Map(items.map((i) => [i.id, i]));
+    app.innerHTML = homeView(ctx.collections, {
+      intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items).length,
+      continueHtml: shelfHtml('Seguir viendo', continueWatching(items, ctx.watch).slice(0, 12), viewOpts()),
+      favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),
+    });
     ctx.introDone = true;
+    const gq = app.querySelector('#gq'), out = app.querySelector('#home-results'), body = app.querySelector('#home-body');
+    gq.addEventListener('input', () => {
+      const q = gq.value.trim();
+      out.hidden = !q; body.hidden = !!q;
+      if (!q) return;
+      const list = searchAll(ctx.collections, q).slice(0, 60);
+      out.innerHTML = gridHtml(list, viewOpts({ flat: true, withCollection: true, emptyText: 'Nada coincide con esa búsqueda.' }));
+      paintCovers(out);
+    });
+    app.querySelector('#news-ok')?.addEventListener('click', async () => { ctx.news = {}; await store.setNews({}); route(); });
+    paintCovers(app);
   }
   const file = app.querySelector('#file');
   if (file) file.onchange = async (e) => { const fl = [...e.target.files]; e.target.value = ''; await importFiles(fl); };
@@ -169,17 +241,52 @@ async function importFiles(files) {
   for (const f of files) {
     try {
       const r = await importLst({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }, store, chooseCollection);
-      if (r.ok) toast(`${names[r.collection]} actualizado: ${r.items} títulos`);
+      if (r.ok) {
+        const n = (r.news?.added.length ?? 0) + (r.news?.grown.length ?? 0);
+        toast(`${names[r.collection]} actualizado: ${r.items} títulos${n ? ` · ${n} con novedades` : ''}`);
+      }
       else if (r.reason === 'no-es-listado') toast(`"${f.name}" no parece un listado .lst`);
     } catch (e) {
       toast(`No se pudo cargar "${f.name}": ${e.message}`);
     }
   }
   ctx.collections = await store.loadAll();
+  ctx.news = await store.getNews();
   route();
   startCovers();
 }
 ctx.importFiles = importFiles;
+
+// Copia de seguridad (archivo JSON). En el teléfono se comparte (Drive, WhatsApp, Archivos…); en el navegador se descarga.
+const blobToText = (b) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(b); });
+const textToBlob = async (t) => (await fetch(t)).blob();
+
+async function exportBackup() {
+  const text = JSON.stringify(await store.exportBackup(blobToText));
+  const name = `lister-copia-${new Date().toISOString().slice(0, 10)}.json`;
+  const P = window.Capacitor?.Plugins;
+  try {
+    if (P?.Filesystem && P?.Share) {
+      const { uri } = await P.Filesystem.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+      await P.Share.share({ title: 'Copia de Lister', files: [uri] });
+      return;
+    }
+  } catch (e) { if (!/cancel/i.test(e?.message ?? '')) toast('No se pudo compartir la copia'); return; }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name });
+  document.body.append(a); a.click(); a.remove();
+  toast('Copia guardada');
+}
+
+async function importBackup(file) {
+  try {
+    await store.importBackup(JSON.parse(await file.text()), textToBlob);
+  } catch { toast('Ese archivo no es una copia de Lister'); return; }
+  ctx.theme = await store.getTheme(); applyTheme();
+  ctx.watch = await store.getWatch(); ctx.favs = await store.getFavs();
+  coverUrls.clear(); await preloadCovers();
+  toast('Copia restaurada');
+  route();
+}
 
 const collectionName = Object.fromEntries(COLLECTIONS.map((c) => [c.key, c.name]));
 async function coverRows() {

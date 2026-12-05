@@ -1,5 +1,6 @@
 import { decodeBytes, parseLst } from './parser.js';
 import { buildCatalog, collectionFromFilename } from './catalog.js';
+import { diffCollections } from './library.js';
 
 // Lee, valida y solo entonces reemplaza la colección: si algo falla, no se toca lo anterior.
 export async function importLst(file, store, chooseCollection) {
@@ -13,6 +14,10 @@ export async function importLst(file, store, chooseCollection) {
   const collection = collectionFromFilename(file.name) ?? (await chooseCollection());
   if (!collection) return { ok: false, reason: 'cancelado' };
   const items = buildCatalog(root, collection);
+  const news = diffCollections((await store.loadCollection(collection))?.items ?? null, items);
   await store.saveCollection(collection, items, { fileName: file.name, loadedAt: Date.now() });
-  return { ok: true, collection, items: items.length };
+  const all = await store.getNews();
+  if (news.added.length || news.grown.length) all[collection] = news; else delete all[collection];
+  await store.setNews(all);
+  return { ok: true, collection, items: items.length, news };
 }
