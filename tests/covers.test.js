@@ -29,7 +29,7 @@ test('coverSourcesFor lists the fallback chain per kind', () => {
   assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['tvmaze', 'imdb', 'itunes-tv', 'wikipedia', 'wikipedia-es']);
   assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['wikipedia-es', 'tvmaze', 'imdb', 'itunes-tv', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['imdb', 'itunes-movie', 'wikipedia', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['wikipedia', 'wikipedia-es']);
+  assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['wikipedia', 'imdb', 'wikipedia-es']);
   assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['wikipedia', 'wikipedia-es']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);
   assert.equal(coverSourceFor(it('animes', 'series', 'A')), 'anilist');
@@ -356,10 +356,41 @@ test('Shikimori: imagen original con dominio completo', async () => {
 });
 
 test('IMDb: película filtra por tipo y prefiere el año; imagen reducida a 500px', async () => {
-  const f = fake({ 'https://v3.sg.media-imdb.com/suggestion/x/Iron-Man.json': res({ d: [
+  const f = fake({ 'https://v3.sg.media-imdb.com/suggestion/x/Iron-Man%202008.json': res({ d: [
     { l: 'Iron Man', y: 2008, qid: 'tvSeries', i: { imageUrl: 'https://m.media-amazon.com/images/M/S._V1_.jpg' } },
     { l: 'Iron Man 2', y: 2010, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/B._V1_.jpg' } },
     { l: 'Iron Man', y: 2008, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/A._V1_.jpg' } }] }) });
   assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f),
     { url: 'https://m.media-amazon.com/images/M/A._V1_QL80_UX500_.jpg', source: 'imdb' });
+});
+
+test('año: una película de otro año no se acepta y se pasa a la siguiente fuente', async () => {
+  const f = fake({
+    'https://v3.sg.media-imdb.com/suggestion/x/Dune%202021.json': res({ d: [{ l: 'Dune', y: 1984, qid: 'movie', i: { imageUrl: 'https://m/OLD._V1_.jpg' } }] }),
+    'https://itunes.apple.com/search?term=Dune&media=movie&entity=movie&limit=5': res({ results: [{ trackName: 'Dune', releaseDate: '2021-10-22', artworkUrl100: 'https://i/100x100bb.jpg' }] }),
+  });
+  assert.deepEqual(await findCoverUrl(it('dc', 'movie', 'Dune', 2021), f), { url: 'https://i/600x600bb.jpg', source: 'itunes-movie' });
+});
+
+test('año: una temporada posterior acepta la serie que empezó antes, no una que empezó después', async () => {
+  const ok = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki', premiered: '2021-06-09', image: { original: 'L' } } }]) });
+  assert.equal((await findCoverUrl(it('marvel', 'series', 'Loki', 2023), ok)).url, 'L');
+  const bad = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki', premiered: '2030-01-01', image: { original: 'X' } } }]) });
+  assert.equal((await findCoverUrl(it('marvel', 'series', 'Loki', 2023), bad))?.url ?? null, null);
+});
+
+test('título: un resultado con otro nombre no se acepta', async () => {
+  const f = fake({ 'https://api.tvmaze.com/search/shows?q=Arrow': res([{ show: { name: 'Broken Arrow Ranch', image: { original: 'B' } } }, { show: { name: 'Arrow', image: { original: 'A' } } }]) });
+  assert.equal((await findCoverUrl(it('dc', 'series', 'Arrow'), f)).url, 'A');
+});
+
+test('Wikipedia se identifica con Api-User-Agent (sin eso Wikimedia rechaza)', async () => {
+  const f = fake({ [WIKI + 'Firefox']: wikiHit('W') });
+  await findCoverUrl(it('programas', 'program', 'Firefox'), f);
+  assert.match(f.opts[0]?.headers?.['Api-User-Agent'] ?? '', /Lister/);
+});
+
+test('IMDb también sirve para juegos (videoGame)', async () => {
+  const f = fake({ 'https://v3.sg.media-imdb.com/suggestion/x/Hades%202020.json': res({ d: [{ l: 'Hades', y: 2020, qid: 'videoGame', i: { imageUrl: 'https://m/H._V1_.jpg' } }] }) });
+  assert.equal((await findCoverUrl(it('juegos', 'game', 'Hades', 2020), f)).source, 'imdb');
 });

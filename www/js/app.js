@@ -84,7 +84,8 @@ async function boot() {
   ctx.news = await store.getNews();
   navigator.storage?.persist?.().catch(() => {});
   // Las carátulas de versiones anteriores pudieron guardarse corruptas: se vuelven a bajar una vez.
-  if (!(await store.getFlag('covers-v2'))) { await store.clearAutoCovers(); await store.setFlag('covers-v2'); }
+  // covers-v3: se aceptaban resultados de otro año o con otro nombre; se vuelven a buscar (las manuales se conservan).
+  if (!(await store.getFlag('covers-v3'))) { await store.clearAutoCovers(); await store.setFlag('covers-v2'); await store.setFlag('covers-v3'); }
   await preloadCovers();
   ctx.collections = await store.loadAll();
   if (!Object.keys(ctx.collections).length) {

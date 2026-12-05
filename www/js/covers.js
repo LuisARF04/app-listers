@@ -7,7 +7,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const httpError = (status) => Object.assign(new Error(`http-${status}`), { status });
 
 // 404 = "no existe" (normal en Wikipedia); cualquier otro error HTTP es un fallo de la fuente.
+// Wikimedia rechaza peticiones sin identificar (las del teléfono salen así): se manda Api-User-Agent.
+const WIKI_HEADERS = { headers: { 'Api-User-Agent': 'Lister/1.0 (catalogo personal; Android)' } };
+
 async function req(fetcher, url, opts) {
+  if (!opts && url.includes('wikipedia.org/')) opts = WIKI_HEADERS;
   const r = await (opts ? fetcher(url, opts) : fetcher(url));
   if (r.status === 404) return null;
   if (!r.ok) throw httpError(r.status);
@@ -28,7 +32,7 @@ const SOURCES = {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body,
     });
     return (j?.data?.Page?.media ?? [])
-      .map((m) => ({ title: m.title?.english ?? m.title?.romaji, year: m.startDate?.year ?? null, url: m.coverImage?.extraLarge ?? m.coverImage?.large, source: 'anilist' }))
+      .map((m) => ({ title: m.title?.english ?? m.title?.romaji, alt: [m.title?.romaji], year: m.startDate?.year ?? null, url: m.coverImage?.extraLarge ?? m.coverImage?.large, source: 'anilist' }))
       .filter((c) => c.url);
   },
   async kitsu(item, fetcher) {
@@ -50,8 +54,8 @@ const SOURCES = {
       .filter((c) => c.url);
   },
   async imdb(item, fetcher) {
-    const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${q(item.title)}.json`);
-    const want = item.kind === 'movie' ? /movie|tvMovie|video/ : /tvSeries|tvMiniSeries/;
+    const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${q(item.year ? `${item.title} ${item.year}` : item.title)}.json`);
+    const want = item.kind === 'movie' ? /^(movie|tvMovie|video)$/ : item.kind === 'game' ? /^videoGame$/ : /^(tvSeries|tvMiniSeries)$/;
     return (j?.d ?? [])
       .filter((d) => want.test(d.qid ?? '') && d.i?.imageUrl)
       .map((d) => ({ title: d.l, year: d.y ?? null, url: d.i.imageUrl.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'imdb' }));
@@ -119,15 +123,38 @@ export function coverSourcesFor(item) {
     return item.collection === 'novelas' ? ['wikipedia-es', 'tvmaze', 'imdb', 'itunes-tv', 'wikipedia'] : ['tvmaze', 'imdb', 'itunes-tv', 'wikipedia', 'wikipedia-es'];
   }
   if (item.kind === 'movie') return ['imdb', 'itunes-movie', 'wikipedia', 'wikipedia-es'];
-  if (item.kind === 'game' || item.kind === 'program') return ['wikipedia', 'wikipedia-es'];
+  if (item.kind === 'game') return ['wikipedia', 'imdb', 'wikipedia-es'];
+  if (item.kind === 'program') return ['wikipedia', 'wikipedia-es'];
   return [];
 }
 
 export const coverSourceFor = (item) => coverSourcesFor(item)[0] ?? null;
 
+// Solo se acepta un resultado si el nombre y el año cuadran con el título del listado.
+const norm = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[,:-]?\s*(season|temporada|series|serie)\s*\d+/g, ' ')
+  .replace(/[^a-z0-9]+/g, ' ').trim();
+function nameScore(a, b) {
+  const x = norm(a), y = norm(b);
+  if (!x || !y) return 0;
+  if (x === y || x.replace(/ /g, '') === y.replace(/ /g, '')) return 1;
+  const A = new Set(x.split(' ')), B = new Set(y.split(' '));
+  const common = [...A].filter((w) => B.has(w)).length;
+  return common / Math.max(A.size, B.size);
+}
+export function titleMatches(item, c) {
+  if (!c.title) return true;
+  return Math.max(...[c.title, ...(c.alt ?? [])].filter(Boolean).map((t) => nameScore(item.title, t))) >= 0.5;
+}
+export function yearMatches(item, c) {
+  if (!item.year || !c.year) return true;
+  // Una serie puede venir de una temporada posterior: vale si empezó antes (o un año después como mucho).
+  return item.kind === 'series' ? c.year <= item.year + 1 : Math.abs(c.year - item.year) <= 1;
+}
 function pick(list, item) {
-  if (!list.length) return null;
-  return (item.year && list.find((c) => c.year === item.year)) || list[0];
+  const ok = list.filter((c) => titleMatches(item, c) && yearMatches(item, c));
+  if (!ok.length) return null;
+  return (item.year && ok.find((c) => c.year === item.year)) || ok[0];
 }
 
 export async function findCoverUrl(item, fetcher, { skip, onResult } = {}) {
@@ -160,7 +187,8 @@ export async function findCoverUrl(item, fetcher, { skip, onResult } = {}) {
 export async function findSeasonCover(item, number, fetcher) {
   if (item.kind !== 'series' || item.collection === 'animes' || number == null) return null;
   const j = await req(fetcher, `https://api.tvmaze.com/singlesearch/shows?q=${q(item.title)}&embed=seasons`);
-  const hit = j?._embedded?.seasons?.find((x) => x.number === number && (x.image?.original ?? x.image?.medium));
+  const okShow = j && titleMatches(item, { title: j.name });
+  const hit = okShow && j?._embedded?.seasons?.find((x) => x.number === number && (x.image?.original ?? x.image?.medium));
   if (hit) return { url: hit.image.original ?? hit.image.medium, source: 'tvmaze' };
   const it = await req(fetcher, `https://itunes.apple.com/search?term=${q(item.title)}&media=tvShow&entity=tvSeason&limit=15`);
   const re = new RegExp(`(season|temporada)\\s+${number}\\b`, 'i');
