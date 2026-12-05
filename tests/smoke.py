@@ -14,7 +14,8 @@ errors, fails = [], []
 FAKE = """
 window.__cover = { intervalMs: 0, version: '1.0.1', fetcher: async (url) => {
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
-  const body = url.includes('api.github.com') ? { tag_name: 'v9.9.9', assets: [{ name: 'Lister.apk', browser_download_url: 'https://x/Lister.apk' }] }
+  const body = url.includes('themoviedb') ? { results: [{ poster_path: '/p.png', title: 'T' }] }
+    : url.includes('api.github.com') ? { tag_name: 'v9.9.9', assets: [{ name: 'Lister.apk', browser_download_url: 'https://x/Lister.apk' }] }
     : url.includes('jikan') ? { data: [{ images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
     : url.includes('tvmaze') ? [{ show: { name: 'X', image: { original: 'https://img/x.png' } } }]
     : { originalimage: { source: 'https://img/x.png' } };
@@ -101,6 +102,13 @@ try:
             page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
             page.wait_for_selector("#theme")
             page.screenshot(path=str(SHOTS / f"{theme}-ajustes.png"))
+            if theme == "dark":
+                page.fill("#tmdb-key", "K")
+                page.click("#tmdb-save")
+                page.wait_for_selector("text=Clave guardada")
+                page.wait_for_function("window.__ctx.store.getCover('marvel:iron-man:2008').then(c => c && c.source === 'tmdb')", timeout=15000)
+                check(page.evaluate("window.__ctx.store.getTmdbKey()") == "K", "la clave de TMDB queda guardada en el teléfono")
+                page.wait_for_selector("#update-check")
             page.click("#update-check")
             page.wait_for_selector("#update-install")
             check("9.9.9" in page.inner_text("#update-result"), "Ajustes anuncia la versión nueva")
@@ -108,9 +116,11 @@ try:
             page.wait_for_selector("[data-crow]")
             check(page.locator("[data-tab]").count() == 3, "Carátulas tiene 3 filtros")
             page.click("[data-tab='sin']")
-            page.wait_for_selector("[data-crow]")
+            page.wait_for_selector("[data-tab='sin'].on", timeout=15000)
+            page.wait_for_selector("[data-crow]:has-text('generada')", timeout=15000)
             check(page.locator("[data-crow]", has_text="generada").count() >= 1, "Sin carátula incluye juegos generados")
             page.click("[data-tab='con']")
+            page.wait_for_selector("[data-tab='con'].on", timeout=15000)
             page.wait_for_selector("[data-crow]:has-text('con carátula')", timeout=15000)
             check(page.locator("[data-crow]", has_text="con carátula").count() >= 1, "Con carátula lista las descargadas")
             page.screenshot(path=str(SHOTS / f"{theme}-caratulas.png"))
@@ -122,7 +132,11 @@ try:
                 page.wait_for_selector("[data-tile]")
                 before = page.locator("[data-tile]").nth(2).inner_text()
                 page.set_input_files("#file", str(tmp))
-                page.wait_for_selector(".toast")
+                page.wait_for_selector("text=actualizado:")
+                try:
+                    page.wait_for_function("b => document.querySelectorAll('[data-tile]')[2].innerText !== b", arg=before, timeout=5000)
+                except Exception:
+                    pass
                 after = page.locator("[data-tile]").nth(2).inner_text()
                 check(before != after, "cargar un .lst cambia el recuento de DC")
                 page.screenshot(path=str(SHOTS / "dark-importado.png"))

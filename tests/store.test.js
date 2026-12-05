@@ -48,3 +48,15 @@ test('theme round-trips and defaults to dark', async () => {
   await s.setTheme('light');
   assert.equal(await s.getTheme(), 'light');
 });
+
+test('TMDB key round-trips and clearCover removes a cover', async () => {
+  const s = createStore(memoryAdapter());
+  assert.equal(await s.getTmdbKey(), null);
+  await s.setTmdbKey('abc');
+  assert.equal(await s.getTmdbKey(), 'abc');
+  await s.setTmdbKey('');
+  assert.equal(await s.getTmdbKey(), null);
+  await s.setCover('x', { blob: 'B', source: 'tvmaze' });
+  await s.clearCover('x');
+  assert.equal(await s.getCover('x'), null);
+});

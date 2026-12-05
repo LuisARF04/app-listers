@@ -141,3 +141,81 @@ test('coverState tells downloaded, manual, searched-without-luck, pending and ge
   assert.equal(coverState(series, null), 'pendiente');
   assert.equal(coverState(it('juegos', 'game', 'G'), null), 'generada');
 });
+
+import { checkTmdbKey, tmdbEligible } from '../www/js/covers.js';
+const TM = 'https://api.themoviedb.org/3';
+const IMG = 'https://image.tmdb.org/t/p/w500';
+
+test('TMDB first for Marvel movies, with the year', async () => {
+  const f = fake({ [`${TM}/search/movie?query=Iron-Man&year=2008&api_key=K`]: res({ results: [{ poster_path: '/p.jpg' }] }) });
+  assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f, { tmdbKey: 'K' }), { url: `${IMG}/p.jpg`, source: 'tmdb' });
+});
+
+test('TMDB without the year when the year finds nothing; first result with a poster wins', async () => {
+  const f = fake({
+    [`${TM}/search/movie?query=Venom&year=2018&api_key=K`]: res({ results: [] }),
+    [`${TM}/search/movie?query=Venom&api_key=K`]: res({ results: [{ poster_path: null }, { poster_path: '/v.jpg' }] }),
+  });
+  assert.equal((await findCoverUrl(it('marvel', 'movie', 'Venom', 2018), f, { tmdbKey: 'K' })).url, `${IMG}/v.jpg`);
+});
+
+test('TMDB for series and novelas', async () => {
+  const f = fake({
+    [`${TM}/search/tv?query=Loki&api_key=K`]: res({ results: [{ poster_path: '/l.jpg' }] }),
+    [`${TM}/search/tv?query=Pasion&api_key=K`]: res({ results: [{ poster_path: '/n.jpg' }] }),
+  });
+  assert.equal((await findCoverUrl(it('marvel', 'series', 'Loki'), f, { tmdbKey: 'K' })).source, 'tmdb');
+  assert.equal((await findCoverUrl(it('novelas', 'series', 'Pasion'), f, { tmdbKey: 'K' })).source, 'tmdb');
+});
+
+test('TMDB without a poster falls back to the old source; anime and games never use TMDB', async () => {
+  const f = fake({
+    [`${TM}/search/tv?query=Loki&api_key=K`]: res({ results: [] }),
+    'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { image: { original: 'U2' } } }]),
+  });
+  assert.equal((await findCoverUrl(it('marvel', 'series', 'Loki'), f, { tmdbKey: 'K' })).source, 'tvmaze');
+  const g = fake({ 'https://api.jikan.moe/v4/anime?q=Naruto&limit=5': res({ data: [{ images: { jpg: { large_image_url: 'J' } } }] }) });
+  assert.equal((await findCoverUrl(it('animes', 'series', 'Naruto'), g, { tmdbKey: 'K' })).source, 'jikan');
+  assert.equal(g.calls.some((u) => u.includes('themoviedb')), false);
+});
+
+test('a v4 token (eyJ…) goes in the Authorization header, not in the URL', async () => {
+  const seen = [];
+  const f = async (url, opts) => { seen.push([url, opts]); return res({ results: [{ poster_path: '/p.jpg' }] }); };
+  await findCoverUrl(it('marvel', 'series', 'Loki'), f, { tmdbKey: 'eyJabc' });
+  assert.equal(seen[0][0], `${TM}/search/tv?query=Loki`);
+  assert.deepEqual(seen[0][1], { headers: { Authorization: 'Bearer eyJabc' } });
+});
+
+test('searchCandidates puts TMDB matches first', async () => {
+  const f = fake({
+    [`${TM}/search/tv?query=Loki&api_key=K`]: res({ results: [{ name: 'Loki', first_air_date: '2021-06-09', poster_path: '/l.jpg' }, { name: 'Sin poster', poster_path: null }] }),
+    'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki TVM', premiered: '2021-06-09', image: { original: 'A' } } }]),
+  });
+  const c = await searchCandidates(it('marvel', 'series', 'Loki'), f, { tmdbKey: 'K' });
+  assert.deepEqual(c.map((x) => x.source), ['tmdb', 'tvmaze']);
+  assert.deepEqual(c[0], { title: 'Loki', year: 2021, url: `${IMG}/l.jpg`, source: 'tmdb' });
+});
+
+test('queue reads the TMDB key when it processes each title', async () => {
+  const store = createStore(memoryAdapter());
+  const f = fake({ [`${TM}/search/tv?query=Loki&api_key=K`]: res({ results: [{ poster_path: '/l.jpg' }] }), [`${IMG}/l.jpg`]: res('IMG') });
+  const q = createCoverQueue({ ...opts(f, store), getKey: () => 'K' });
+  q.enqueue([it('marvel', 'series', 'Loki')]);
+  await q.idle();
+  assert.equal((await store.getCover('marvel:Loki:')).source, 'tmdb');
+});
+
+test('checkTmdbKey: true when valid, false when rejected, null without connection', async () => {
+  assert.equal(await checkTmdbKey('K', fake({ [`${TM}/configuration?api_key=K`]: res({}) })), true);
+  assert.equal(await checkTmdbKey('K', fake({ [`${TM}/configuration?api_key=K`]: res({}, 401) })), false);
+  assert.equal(await checkTmdbKey('K', async () => { throw new Error('x'); }), null);
+});
+
+test('tmdbEligible: Marvel, DC and novelas titles only', () => {
+  assert.equal(tmdbEligible(it('marvel', 'movie', 'A')), true);
+  assert.equal(tmdbEligible(it('dc', 'series', 'A')), true);
+  assert.equal(tmdbEligible(it('novelas', 'series', 'A')), true);
+  assert.equal(tmdbEligible(it('animes', 'series', 'A')), false);
+  assert.equal(tmdbEligible(it('juegos', 'game', 'A')), false);
+});

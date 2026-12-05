@@ -95,6 +95,10 @@ main { padding: 16px 14px 40px; max-width: 980px; margin: 0 auto; }
 .ctext small { color: var(--muted); }
 
 /* Ajustes */
+.keyrow { align-items: flex-start; }
+.keyrow > div { flex: 1; min-width: 0; }
+.field { width: 100%; height: 48px; margin-top: 8px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--paper); font: inherit; }
+.keyrow .btn { margin-top: 2px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); min-height: 56px; }
 .row small { display: block; color: var(--muted); }
 .btn { min-height: 44px; padding: 0 18px; border-radius: 12px; border: 0; cursor: pointer; font-weight: 600;

@@ -153,7 +153,7 @@ export function coverSheet({ canSearch, candidates, message }) {
     <button class="btn ghost" id="cover-close">Cerrar</button></div></div>`;
 }
 
-export function settingsView({ theme, collections, progress, coverCounts, version }) {
+export function settingsView({ theme, collections, progress, coverCounts, version, tmdbKey }) {
   const rows = COLLECTIONS.map((c) => {
     const m = collections[c.key]?.meta;
     const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -169,6 +169,9 @@ export function settingsView({ theme, collections, progress, coverCounts, versio
       ${loadButton()}</div>
     <div class="row"><div>Carátulas<small id="cover-progress">${covers}</small></div>
       <a class="btn ghost" href="#/ajustes/caratulas" id="covers-link">Ver cuáles</a></div>
+    <div class="row keyrow"><div>Clave de TMDB<small>${tmdbKey ? 'Guardada. Carátulas de Marvel, DC y novelas desde TMDB.' : 'Pégala aquí para mejores carátulas de Marvel, DC y novelas. En themoviedb.org: Ajustes → API → «Clave de API».'}</small>
+      <input id="tmdb-key" class="field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${tmdbKey ? 'Pega otra para cambiarla' : 'Clave de API'}" aria-label="Clave de TMDB"></div>
+      <button class="btn ghost" id="tmdb-save">${tmdbKey ? 'Cambiar' : 'Guardar'}</button></div>
     <div class="row"><div>Actualizar la app<small id="version-line">${version ? `Versión instalada: ${esc(version)}` : 'Versión de navegador'}</small>
       <small id="update-result"></small></div>
       <button class="btn ghost" id="update-check">Buscar actualización</button></div>

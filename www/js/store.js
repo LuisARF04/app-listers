@@ -60,6 +60,16 @@ export function createStore(kv) {
     async getCover(id) {
       return (await kv.get(`cover:${id}`)) ?? null;
     },
+    async clearCover(id) {
+      await kv.del(`cover:${id}`);
+    },
+    async getTmdbKey() {
+      return (await kv.get('tmdb-key')) || null;
+    },
+    async setTmdbKey(k) {
+      if (k) await kv.set('tmdb-key', k);
+      else await kv.del('tmdb-key');
+    },
     async getTheme() {
       return (await kv.get('theme')) ?? 'dark';
     },

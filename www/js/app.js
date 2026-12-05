@@ -3,7 +3,7 @@ import { buildCatalog, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
 import { COLLECTIONS, homeView, collectionView, itemView, settingsView, gridHtml, chooserSheet, coverSheet, coversView, updateResultHtml } from './ui.js';
 import { importLst } from './importer.js';
-import { createCoverQueue, searchCandidates, downloadImage, coverSourceFor, coverState } from './covers.js';
+import { createCoverQueue, searchCandidates, downloadImage, coverSourceFor, coverState, checkTmdbKey, tmdbEligible } from './covers.js';
 import { checkForUpdate } from './update.js';
 
 const app = document.getElementById('app');
@@ -12,7 +12,7 @@ const hooks = window.__cover ?? {}; // gancho solo para pruebas (fetcher falso)
 const fetcher = hooks.fetcher ?? ((u) => fetch(u));
 let paintTimer = null;
 const queue = createCoverQueue({
-  fetcher, store, intervalMs: hooks.intervalMs ?? 1100,
+  fetcher, store, intervalMs: hooks.intervalMs ?? 1100, getKey: () => ctx.tmdbKey,
   onProgress: (p) => {
     ctx.progress = p;
     const el = document.getElementById('cover-progress');
@@ -43,6 +43,7 @@ async function firstRun() {
 
 async function boot() {
   ctx.version = await currentVersion();
+  ctx.tmdbKey = await store.getTmdbKey();
   ctx.theme = await store.getTheme();
   document.documentElement.dataset.theme = ctx.theme;
   ctx.collections = await store.loadAll();
@@ -113,6 +114,7 @@ function route() {
       route();
     };
     app.querySelector('#update-check').onclick = runUpdateCheck;
+    app.querySelector('#tmdb-save').onclick = saveTmdbKey;
   } else {
     app.innerHTML = homeView(ctx.collections);
   }
@@ -157,6 +159,30 @@ async function coverRows() {
     rows.push({ item: it, collectionName: collectionName[it.collection], state: coverState(it, await store.getCover(it.id)) });
   }
   return rows;
+}
+
+async function upgradeCovers() {
+  for (const it of allItems().filter(tmdbEligible)) {
+    const c = await store.getCover(it.id);
+    if (c && !['manual', 'tmdb'].includes(c.source)) {
+      await store.clearCover(it.id);
+      coverUrls.delete(it.id);
+    }
+  }
+  queue.enqueue(allItems());
+}
+
+async function saveTmdbKey() {
+  const key = document.getElementById('tmdb-key').value.trim();
+  if (!key) { toast('Pega primero la clave'); return; }
+  const ok = await checkTmdbKey(key, fetcher);
+  if (ok === null) return toast('Sin conexión: no se pudo comprobar la clave');
+  if (!ok) return toast('TMDB no acepta esa clave');
+  await store.setTmdbKey(key);
+  ctx.tmdbKey = key;
+  toast('Clave guardada. Buscando carátulas…');
+  route();
+  upgradeCovers();
 }
 
 async function currentVersion() {
@@ -209,7 +235,7 @@ function openCoverSheet(item, state = {}) {
     toast('Carátula cambiada');
   };
   sheet.querySelector('#cover-search').onclick = async () => {
-    try { openCoverSheet(item, { candidates: await searchCandidates(item, fetcher) }); }
+    try { openCoverSheet(item, { candidates: await searchCandidates(item, fetcher, { tmdbKey: ctx.tmdbKey }) }); }
     catch { openCoverSheet(item, { message: 'No se pudo buscar. Revisa tu conexión.' }); }
   };
   sheet.querySelectorAll('[data-cand]').forEach((b) => {

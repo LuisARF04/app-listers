@@ -7,19 +7,54 @@ export function coverSourceFor(item) {
 }
 
 const rateLimited = () => Object.assign(new Error('429'), { status: 429 });
-const getJson = async (fetcher, url) => {
-  const r = await fetcher(url);
+const getJson = async (fetcher, url, options) => {
+  const r = await (options ? fetcher(url, options) : fetcher(url));
   if (r.status === 429) throw rateLimited();
   return r.ok ? r.json() : null;
 };
 const q = (s) => encodeURIComponent(s);
 const wikiName = (s) => q(s.trim().replace(/[\s-]+/g, '_'));
 
+const TMDB = 'https://api.themoviedb.org/3';
+const TMDB_IMG = 'https://image.tmdb.org/t/p/w500';
+
+export const tmdbEligible = (item) =>
+  ['marvel', 'dc', 'novelas'].includes(item.collection) && (item.kind === 'movie' || item.kind === 'series');
+
+// Las claves v3 van en la URL; el "token de acceso" v4 (empieza por eyJ) va en la cabecera.
+const tmdbGet = (fetcher, path, key) =>
+  key.startsWith('eyJ')
+    ? getJson(fetcher, TMDB + path, { headers: { Authorization: `Bearer ${key}` } })
+    : getJson(fetcher, `${TMDB}${path}${path.includes('?') ? '&' : '?'}api_key=${q(key)}`);
+
+export async function checkTmdbKey(key, fetcher) {
+  try {
+    const r = key.startsWith('eyJ')
+      ? await fetcher(`${TMDB}/configuration`, { headers: { Authorization: `Bearer ${key}` } })
+      : await fetcher(`${TMDB}/configuration?api_key=${q(key)}`);
+    return r.ok;
+  } catch { return null; }
+}
+
+async function tmdbResults(item, fetcher, key) {
+  const kind = item.kind === 'movie' ? 'movie' : 'tv';
+  const base = `/search/${kind}?query=${q(item.title)}`;
+  if (kind === 'movie' && item.year) {
+    const withYear = await tmdbGet(fetcher, `${base}&year=${item.year}`, key);
+    if (withYear?.results?.some((r) => r.poster_path)) return withYear.results;
+  }
+  return (await tmdbGet(fetcher, base, key))?.results ?? [];
+}
+
 const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
 
-export async function findCoverUrl(item, fetcher) {
+export async function findCoverUrl(item, fetcher, { tmdbKey } = {}) {
   const source = coverSourceFor(item);
   if (!source) return null;
+  if (tmdbKey && tmdbEligible(item)) {
+    const hit = (await tmdbResults(item, fetcher, tmdbKey)).find((r) => r.poster_path);
+    if (hit) return { url: TMDB_IMG + hit.poster_path, source: 'tmdb' };
+  }
   if (source === 'jikan') {
     const j = await getJson(fetcher, `https://api.jikan.moe/v4/anime?q=${q(item.title)}&limit=5`);
     const url = j?.data?.[0]?.images?.jpg?.large_image_url;
@@ -41,7 +76,17 @@ export async function findCoverUrl(item, fetcher) {
 }
 
 // Varias coincidencias para que el usuario elija la correcta a mano.
-export async function searchCandidates(item, fetcher) {
+export async function searchCandidates(item, fetcher, { tmdbKey } = {}) {
+  const fromTmdb = tmdbKey && tmdbEligible(item)
+    ? (await tmdbResults(item, fetcher, tmdbKey)).filter((r) => r.poster_path).slice(0, 8).map((r) => {
+      const date = r.release_date ?? r.first_air_date;
+      return { title: r.title ?? r.name, year: date ? Number(date.slice(0, 4)) : null, url: TMDB_IMG + r.poster_path, source: 'tmdb' };
+    })
+    : [];
+  return [...fromTmdb, ...(await searchOther(item, fetcher))];
+}
+
+async function searchOther(item, fetcher) {
   const source = coverSourceFor(item) ?? 'tvmaze';
   if (source === 'jikan') {
     const j = await getJson(fetcher, `https://api.jikan.moe/v4/anime?q=${q(item.title)}&limit=8`);
@@ -69,12 +114,12 @@ export async function downloadImage(url, fetcher) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createCoverQueue({ fetcher, store, intervalMs = 1100, retryMs = 5000, onProgress = () => {} }) {
+export function createCoverQueue({ fetcher, store, intervalMs = 1100, retryMs = 5000, onProgress = () => {}, getKey = () => null }) {
   const pending = [];
   let running = false, paused = false, done = 0, total = 0, waiters = [];
 
   async function once(item) {
-    const found = await findCoverUrl(item, fetcher);
+    const found = await findCoverUrl(item, fetcher, { tmdbKey: getKey() });
     if (!found) return { blob: null, source: 'none' };
     return { blob: await downloadImage(found.url, fetcher), source: found.source };
   }
