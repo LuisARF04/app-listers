@@ -1,5 +1,8 @@
 // Convierte el árbol de un listado (parser.js) en la lista de elementos del catálogo.
 import { cleanTitle, parseEpisode, parseNsp } from './titles.js';
+import { mediaInfo, isAiring } from './media.js';
+const EMISION = /\s*[\[(]?\s*en\s+emisi[oó]n\s*[\])]?/gi;
+const noMark = (n) => n.replace(EMISION, '').trim();
 
 const norm = (s) =>
   String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -60,7 +63,9 @@ function makeSeason(label, number, files) {
   const eps = files.map((f) => parseEpisode(f.name));
   const nums = eps.filter((e) => e.isVideo && e.episode !== null).map((e) => e.episode);
   return {
-    label,
+    label: noMark(label),
+    airing: isAiring(label),
+    media: mediaInfo(files.map((f) => f.name)),
     number,
     episodes: eps.filter((e) => e.isVideo).length,
     bytes: files.reduce((s, f) => s + f.size, 0),
@@ -84,9 +89,11 @@ function seasonsOf(dir, titleSeason) {
 }
 
 function baseItem(collection, kind, folderName, dir, extra = {}) {
-  const c = cleanTitle(folderName);
+  const c = cleanTitle(noMark(folderName));
   const files = allFiles(dir);
   const emptyFiles = files.filter((f) => f.size === 0).length;
+  const airing = isAiring(folderName) || (extra.seasons ?? []).some((x) => x.airing);
+  const status = statusOf(files.length, emptyFiles);
   return {
     id: itemId(collection, c.title, c.year),
     collection,
@@ -100,7 +107,9 @@ function baseItem(collection, kind, folderName, dir, extra = {}) {
     files: files.length,
     bytes: files.reduce((s, f) => s + f.size, 0),
     emptyFiles,
-    status: statusOf(files.length, emptyFiles),
+    airing,
+    media: mediaInfo(files.map((f) => f.name)),
+    status: airing && status !== 'empty' ? 'airing' : status,
     ...extra,
   };
 }
@@ -120,6 +129,8 @@ function toolItem(collection, file, group = null) {
     files: 1,
     bytes: file.size,
     emptyFiles: file.size === 0 ? 1 : 0,
+    airing: false,
+    media: mediaInfo([file.name]),
     status: file.size === 0 ? 'empty' : 'complete',
   };
 }

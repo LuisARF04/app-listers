@@ -152,3 +152,25 @@ test('programas: two versions of the same program get distinct stable ids', () =
   assert.ok(eset.every((i) => !i.id.includes('~')), eset.map((i) => i.id).join());
   assert.notEqual(eset[0].id, eset[1].id);
 });
+
+test('«en emisión» en la carpeta: estado airing, mismo id, calidad y audio por temporada', () => {
+  const text = [
+    'Serie E [2024] [En emisión]\\',
+    '   e S01E01 [Dual 1080p].mkv              10',
+    '   e S01E02 [Dual 1080p].mkv              10',
+    'Serie F [2024]\\',
+    '   f S01E01 WEB-DL 720p Latino.mkv        10',
+    'Serie G [2024]\\Temporada 2 (En emisión)\\',
+    '   g S02E01 1080p.mkv                     10',
+    'total files 4    total size 40',
+  ].join('\n');
+  const by = Object.fromEntries(buildCatalog(parseLst(text).root, 'animes').map((i) => [i.title, i]));
+  assert.equal(by['Serie E'].status, 'airing');
+  assert.equal(by['Serie E'].airing, true);
+  assert.equal(by['Serie E'].id, itemId('animes', 'Serie E', 2024), 'el id no cambia por la marca');
+  assert.deepEqual(by['Serie E'].media, { qualities: ['1080p'], audio: ['Latino', 'Inglés'] });
+  assert.equal(by['Serie F'].status, 'complete');
+  assert.deepEqual(by['Serie F'].media.audio, ['Latino']);
+  assert.equal(by['Serie G'].status, 'airing');
+  assert.equal(by['Serie G'].seasons[0].airing, true);
+});

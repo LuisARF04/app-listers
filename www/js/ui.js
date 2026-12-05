@@ -83,7 +83,8 @@ const posterInner = (g) => `<span class="art"></span><span class="init">${esc(g.
 export function posterHtml(it) {
   const g = generatedCover(it.title, it.kind);
   const badge = it.status === 'empty' ? '<span class="badge empty">sin descargar</span>'
-    : it.status === 'partial' ? '<span class="badge">incompleto</span>' : '';
+    : it.status === 'partial' ? '<span class="badge">incompleto</span>'
+    : it.status === 'airing' ? '<span class="badge live">en emisión</span>' : '';
   return `<div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">${posterInner(g)}${badge}</div>`;
 }
 
@@ -112,22 +113,31 @@ export function collectionView(def, items, query = '') {
     <div id="results">${gridHtml(items)}</div></main>`;
 }
 
-function seasonHtml(s) {
-  return `<section class="season" data-season>
+export const mediaText = (m) => [m?.qualities?.join(' / '), m?.audio?.length ? `Audio ${m.audio.join(' e ')}` : ''].filter(Boolean).join(' · ');
+export const seasonCoverId = (it, s) => `${it.id}#s${s.number ?? 0}`;
+
+function seasonHtml(s, it) {
+  const g = generatedCover(it.title, it.kind);
+  const showThumb = it.kind === 'series' && it.seasons.length > 1 && s.number != null;
+  const thumb = showThumb
+    ? `<div class="poster sthumb" data-cover="${esc(seasonCoverId(it, s))}" data-fallback="${esc(it.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(String(s.number))}</span></div>` : '';
+  const media = mediaText(s.media);
+  return `<section class="season${showThumb ? ' withthumb' : ''}" data-season>${thumb}<div class="sbody">
     <h3>${esc(s.label.replace(/_\s/g, ': ').replace(/\s*\[HD\]$/, ''))}</h3>
     <div class="meta"><span>${plural(s.episodes, 'episodio', 'episodios')}</span><span>${fmtBytes(s.bytes)}</span>
-      ${s.emptyFiles ? `<span class="pill warn">${fmtN(s.emptyFiles)} sin descargar</span>` : ''}
-      ${s.emptyFiles === 0 && s.episodes ? '<span class="pill">completa</span>' : ''}</div>
+      ${s.airing ? '<span class="pill warn">en emisión</span>' : s.emptyFiles ? `<span class="pill warn">${fmtN(s.emptyFiles)} sin descargar</span>` : s.episodes ? '<span class="pill">completa</span>' : ''}</div>
+    ${media ? `<div class="meta"><span>${esc(media)}</span></div>` : ''}
     ${s.ranges.length ? `<div class="ranges" aria-label="Episodios">${s.ranges.map((r) => `<span class="range">${esc(r)}</span>`).join('')}</div>` : ''}
-  </section>`;
+  </div></section>`;
 }
 
 export function itemView(it, backHref) {
   const g = generatedCover(it.title, it.kind);
-  const facts = [it.years ?? it.year, it.group, it.version && `v${it.version}`, plural(it.files, 'archivo', 'archivos'), fmtBytes(it.bytes)]
+  const facts = [it.years ?? it.year, it.group, mediaText(it.media), it.version && `v${it.version}`, plural(it.files, 'archivo', 'archivos'), fmtBytes(it.bytes)]
     .filter(Boolean).map((f) => `<span>${esc(f)}</span>`).join('');
   const status = it.status === 'empty' ? '<span class="pill warn">sin descargar</span>'
-    : it.status === 'partial' ? `<span class="pill warn">${fmtN(it.emptyFiles)} sin descargar</span>` : '';
+    : it.status === 'partial' ? `<span class="pill warn">${fmtN(it.emptyFiles)} sin descargar</span>`
+    : it.status === 'airing' ? '<span class="pill warn">en emisión: aún faltan episodios</span>' : '';
   const det = it.details
     ? `<div class="kv"><div><b>${it.details.base}</b><span>base</span></div><div><b>${it.details.updates}</b><span>actualizaciones</span></div><div><b>${it.details.dlc}</b><span>DLC</span></div></div>
        ${it.details.latestVersion ? `<p class="lede">Última versión: v${esc(it.details.latestVersion)}</p>` : ''}` : '';
@@ -135,7 +145,7 @@ export function itemView(it, backHref) {
     <div class="hero"><div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">${posterInner(g)}</div>
       <div><h2>${esc(it.title)}</h2><div class="facts">${facts}</div><p>${status}</p></div></div>
     <p><button class="btn ghost" id="cover-change">Cambiar carátula</button></p>
-    ${det}${it.seasons.map(seasonHtml).join('')}</main>`;
+    ${det}${it.seasons.map((x) => seasonHtml(x, it)).join('')}</main>`;
 }
 
 export function coverSheet({ canSearch, candidates, message }) {
@@ -156,7 +166,7 @@ export function coverSheet({ canSearch, candidates, message }) {
 
 export const SOURCE_LABELS = {
   anilist: 'AniList', kitsu: 'Kitsu', jikan: 'Jikan', tvmaze: 'TVMaze',
-  'itunes-tv': 'Apple series', 'itunes-movie': 'Apple películas', wikipedia: 'Wikipedia',
+  'itunes-tv': 'Apple series', 'itunes-movie': 'Apple películas', wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)',
 };
 
 export function sourcesResultHtml(list) {

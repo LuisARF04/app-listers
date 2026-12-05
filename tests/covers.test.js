@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  coverSourcesFor, coverSourceFor, findCoverUrl, searchCandidates, createCoverQueue,
+  findSeasonCover, coverSourcesFor, coverSourceFor, findCoverUrl, searchCandidates, createCoverQueue,
   createThrottledFetcher, testSources, coverState,
 } from '../www/js/covers.js';
 import { createStore, memoryAdapter } from '../www/js/store.js';
@@ -27,7 +27,7 @@ const wikiHit = (src) => res({ originalimage: { source: src } });
 test('coverSourcesFor lists the fallback chain per kind', () => {
   assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'jikan', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['tvmaze', 'itunes-tv', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['tvmaze', 'itunes-tv', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['wikipedia-es', 'tvmaze', 'itunes-tv', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['itunes-movie', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['wikipedia']);
   assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['wikipedia']);
@@ -165,7 +165,7 @@ test('testSources reports each source as ok or failing', async () => {
   const by = Object.fromEntries(out.map((r) => [r.source, r.ok]));
   assert.equal(by.tvmaze, true);
   assert.equal(by.kitsu, false);
-  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'jikan', 'tvmaze', 'itunes-tv', 'itunes-movie', 'wikipedia']);
+  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'jikan', 'tvmaze', 'itunes-tv', 'itunes-movie', 'wikipedia', 'wikipedia-es']);
 });
 
 const opts = (fetcher, store, extra = {}) => ({ fetcher, store, intervalMs: 0, retryMs: 0, imageLoader: async (u) => `BLOB(${u})`, ...extra });
@@ -288,4 +288,60 @@ test('coverState tells downloaded, manual, none, pending and generated apart', (
   assert.equal(coverState(series, null), 'pendiente');
   assert.equal(coverState(it('juegos', 'tool', 'G'), null), 'generada');
   assert.equal(coverState(it('juegos', 'game', 'G'), null), 'pendiente');
+});
+
+const WIKI_ES = 'https://es.wikipedia.org/api/rest_v1/page/summary/';
+
+test('novelas cubanas: Wikipedia en español primero, con el nombre de telenovela cubana', async () => {
+  const f = fake({ [WIKI_ES + 'Tierra_Brava_(telenovela_cubana)']: wikiHit('ES1') });
+  assert.deepEqual(await findCoverUrl(it('novelas', 'series', 'Tierra Brava'), f), { url: 'ES1', source: 'wikipedia-es' });
+  assert.equal(f.calls[0], WIKI_ES + 'Tierra_Brava_(telenovela_cubana)');
+});
+
+test('foto de temporada: TVMaze entrega la imagen de cada temporada en una sola petición', async () => {
+  const f = fake({ 'https://api.tvmaze.com/singlesearch/shows?q=Loki&embed=seasons': res({ _embedded: { seasons: [
+    { number: 1, image: { original: 'S1' } }, { number: 2, image: { original: 'S2' } }] } }) });
+  assert.deepEqual(await findSeasonCover(it('marvel', 'series', 'Loki'), 2, f), { url: 'S2', source: 'tvmaze' });
+});
+
+test('foto de temporada: si TVMaze no la tiene, Apple (Season N / Temporada N)', async () => {
+  const f = fake({
+    'https://api.tvmaze.com/singlesearch/shows?q=Loki&embed=seasons': res(null, 404),
+    'https://itunes.apple.com/search?term=Loki&media=tvShow&entity=tvSeason&limit=15': res({ results: [
+      { collectionName: 'Loki, Season 1', artworkUrl100: 'https://i/1/100x100bb.jpg' },
+      { collectionName: 'Loki, Temporada 2', artworkUrl100: 'https://i/2/100x100bb.jpg' }] }),
+  });
+  assert.deepEqual(await findSeasonCover(it('marvel', 'series', 'Loki'), 2, f), { url: 'https://i/2/600x600bb.jpg', source: 'itunes-tv' });
+  assert.equal(await findSeasonCover(it('animes', 'series', 'Naruto'), 2, f), null, 'los animes no buscan foto de temporada');
+});
+
+test('la cola guarda la foto de cada temporada bajo id#sN y no cuenta en el progreso', async () => {
+  const store = createStore(memoryAdapter());
+  const f = fake({ ...tvmazeHit('Loki'), 'https://api.tvmaze.com/singlesearch/shows?q=Loki&embed=seasons': res({ _embedded: { seasons: [
+    { number: 1, image: { original: 'S1' } }, { number: 2, image: { original: 'S2' } }] } }) });
+  const stored = [];
+  const progress = [];
+  const q = createCoverQueue(opts(f, store, { onStored: (i) => stored.push(i.id), onProgress: (p) => progress.push(p.total) }));
+  q.enqueue([{ ...it('marvel', 'series', 'Loki'), seasons: [{ number: 1 }, { number: 2 }] }]);
+  await q.idle();
+  assert.equal((await store.getCover('marvel:Loki:#s2')).blob, 'BLOB(S2)');
+  assert.equal((await store.getCover('marvel:Loki:#s1')).blob, 'BLOB(S1)');
+  assert.ok(stored.includes('marvel:Loki:#s1'));
+  assert.deepEqual([...new Set(progress)], [1]);
+});
+
+test('enqueue con first:true pasa los títulos al frente de la cola', async () => {
+  const store = createStore(memoryAdapter());
+  const routes = {};
+  for (const n of ['A', 'B', 'C']) Object.assign(routes, tvmazeHit(n));
+  const order = [];
+  const q = createCoverQueue(opts(fake(routes), store, { onStored: (i) => order.push(i.title) }));
+  q.pause();
+  q.enqueue(['A', 'B', 'C'].map((n) => it('marvel', 'series', n)));
+  await new Promise((r) => setTimeout(r, 20));
+  q.enqueue([it('marvel', 'series', 'C')], { first: true });
+  await new Promise((r) => setTimeout(r, 20));
+  q.resume();
+  await q.idle();
+  assert.deepEqual(order, ['C', 'A', 'B']);
 });

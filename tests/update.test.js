@@ -36,3 +36,8 @@ test('checkForUpdate: errors and bad answers report an error, never throw', asyn
   assert.deepEqual(await checkForUpdate('1.0.1', async () => resp({}, 404)), { error: 'sin-respuesta' });
   assert.deepEqual(await checkForUpdate('1.0.1', async () => resp(rel('v1.0.2', []))), { error: 'sin-respuesta' });
 });
+
+test('parseLatestRelease: etiqueta v1.0.5-12 (número de compilación) → versión 1.0.5', () => {
+  const r = parseLatestRelease({ tag_name: 'v1.0.5-12', assets: [{ name: 'Lister.apk', browser_download_url: 'https://x/Lister.apk' }] });
+  assert.equal(r.version, '1.0.5');
+});

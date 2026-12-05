@@ -15,14 +15,14 @@ const baseFetch = hooks.fetcher ?? ((u, o) => fetch(u, o));
 // Límites de uso de cada servicio: milisegundos mínimos entre peticiones al mismo servidor.
 const fetcher = hooks.intervalMs === 0 ? baseFetch : createThrottledFetcher(baseFetch, {
   'api.jikan.moe': 1100, 'itunes.apple.com': 3000, 'kitsu.io': 300,
-  'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 100,
+  'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50,
 });
 const imageLoader = hooks.imageLoader ?? makeImageLoader(baseFetch);
 const coverUrls = new Map(); // id -> URL de la carátula (una sola por carátula)
 const ctx = { collections: {}, theme: 'dark', importFiles: null, health: {} };
 let paintTimer = null;
 const queue = createCoverQueue({
-  fetcher, store, concurrency: 3, imageLoader,
+  fetcher, store, concurrency: 6, imageLoader,
   onProgress: (p) => {
     ctx.progress = p;
     const el = document.getElementById('cover-progress');
@@ -86,9 +86,10 @@ async function preloadCovers() {
 }
 
 function paintCovers(root = app) {
-  for (const el of root.querySelectorAll('[data-cover]:not(.has-img)')) {
-    const url = coverUrls.get(el.dataset.cover);
-    if (!url) continue;
+  for (const el of root.querySelectorAll('[data-cover]')) {
+    const url = coverUrls.get(el.dataset.cover) ?? coverUrls.get(el.dataset.fallback);
+    if (!url || el.dataset.src === url) continue;
+    el.dataset.src = url;
     const art = el.querySelector('.art');
     if (art) art.style.backgroundImage = `url(${url})`;
     el.classList.add('has-img');
@@ -105,6 +106,7 @@ function route() {
     if (!def) return go('#/');
     const items = ctx.collections[def.key]?.items ?? [];
     app.innerHTML = collectionView(def, items);
+    queue.enqueue(items, { first: true }); // lo que estás viendo se busca primero
     const q = app.querySelector('#q'), res = app.querySelector('#results');
     q.addEventListener('input', () => { res.innerHTML = gridHtml(searchItems(items, q.value)); paintCovers(res); });
     paintCovers(app);
@@ -113,6 +115,7 @@ function route() {
     const it = allItems().find((i) => i.id === id);
     if (!it) return go('#/');
     app.innerHTML = itemView(it, `#/c/${it.collection}`);
+    queue.enqueue([it], { first: true });
     app.querySelector('#cover-change').onclick = () => openCoverSheet(it);
     paintCovers(app);
   } else if (h.startsWith('#/ajustes/caratulas')) {
@@ -260,6 +263,7 @@ async function setManualCover(item, blob) {
   coverUrls.set(item.id, URL.createObjectURL(blob));
   for (const el of document.querySelectorAll(`[data-cover="${CSS.escape(item.id)}"]`)) {
     el.classList.remove('has-img');
+    delete el.dataset.src;
     const art = el.querySelector('.art');
     if (art) art.style.backgroundImage = '';
   }

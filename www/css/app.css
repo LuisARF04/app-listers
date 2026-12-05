@@ -76,3 +76,9 @@ main{padding:0 16px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .updbar{display:block;height:4px;border-radius:2px;background:var(--line);margin-top:8px;overflow:hidden}
 .updbar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s linear}
+
+.badge.live{background:var(--acc);color:#111}
+.season.withthumb{display:flex;gap:12px;align-items:flex-start}
+.sthumb{width:56px;flex:none;border-radius:6px}
+.sthumb .init{font-size:18px}
+.sbody{flex:1;min-width:0}

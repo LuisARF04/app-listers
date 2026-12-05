@@ -15,7 +15,7 @@ export function compareVersions(a, b) {
 export function parseLatestRelease(json) {
   const asset = json?.assets?.find((a) => a.name === 'Lister.apk');
   if (!json?.tag_name || !asset?.browser_download_url) return null;
-  return { version: json.tag_name.replace(/^v/i, ''), url: asset.browser_download_url };
+  return { version: /\d+(?:\.\d+)+/.exec(json.tag_name)?.[0] ?? json.tag_name.replace(/^v/i, ''), url: asset.browser_download_url };
 }
 
 export async function checkForUpdate(current, fetcher) {

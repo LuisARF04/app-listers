@@ -16,7 +16,7 @@ async function req(fetcher, url, opts) {
 
 const yearOf = (d) => (d ? Number(String(d).slice(0, 4)) || null : null);
 const big = (u) => u.replace(/\d+x\d+bb/, '600x600bb');
-const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
+const wikiBase = (lang) => `https://${lang}.wikipedia.org/api/rest_v1/page/summary/`;
 
 const SOURCES = {
   async anilist(item, fetcher) {
@@ -61,30 +61,32 @@ const SOURCES = {
       .map((r) => ({ title: r.trackName, year: yearOf(r.releaseDate), url: r.artworkUrl100 && big(r.artworkUrl100), source: 'itunes-movie' }))
       .filter((c) => c.url);
   },
-  async wikipedia(item, fetcher, limit = 5) {
+  async wikipedia(item, fetcher, limit = 5, lang = 'en') {
+    const es = lang === 'es';
+    const source = es ? 'wikipedia-es' : 'wikipedia';
     const t = item.title.trim();
     const n = t.replace(/[\s-]+/g, '_');
     const plain = t.replace(/\s+/g, '_');
     const anime = item.collection === 'animes';
-    const names = {
+    const names = es ? [`${n}_(telenovela_cubana)`, `${n}_(telenovela)`, `${n}_(serie_de_televisión)`, plain] : {
       movie: [item.year && `${n}_(${item.year}_film)`, `${n}_(film)`, plain],
       series: anime ? [`${n}_(anime)`, `${n}_(TV_series)`, plain] : [`${n}_(TV_series)`, plain],
       game: [`${n}_(video_game)`, plain],
       program: [plain, `${n}_(software)`],
     }[item.kind]?.filter(Boolean) ?? [];
-    const suffix = { movie: ' film', series: anime ? ' anime' : ' TV series', game: ' video game', program: ' software' }[item.kind] ?? '';
+    const suffix = es ? ' telenovela cubana' : { movie: ' film', series: anime ? ' anime' : ' TV series', game: ' video game', program: ' software' }[item.kind] ?? '';
     const out = [];
     const tryName = async (name) => {
-      const j = await req(fetcher, WIKI + (name.includes('%') ? name : q(name).replace(/%28/g, '(').replace(/%29/g, ')')));
+      const j = await req(fetcher, wikiBase(lang) + (name.includes('%') ? name : q(name).replace(/%28/g, '(').replace(/%29/g, ')')));
       const url = j?.originalimage?.source ?? j?.thumbnail?.source;
-      if (url && j.type !== 'disambiguation') out.push({ title: j.title ?? name, year: null, url, source: 'wikipedia' });
+      if (url && j.type !== 'disambiguation') out.push({ title: j.title ?? name, year: null, url, source });
     };
     for (const name of names) {
       if (out.length >= limit) break;
       await tryName(name);
     }
     if (!out.length) {
-      const s = await req(fetcher, `https://en.wikipedia.org/w/rest.php/v1/search/title?q=${q(t + suffix)}&limit=3`);
+      const s = await req(fetcher, `https://${lang}.wikipedia.org/w/rest.php/v1/search/title?q=${q(t + suffix)}&limit=3`);
       for (const p of s?.pages ?? []) {
         if (out.length >= limit) break;
         if (p.key) await tryName(p.key);
@@ -94,11 +96,14 @@ const SOURCES = {
   },
 };
 
+SOURCES['wikipedia-es'] = (item, fetcher, limit) => SOURCES.wikipedia(item, fetcher, limit, 'es');
+
 export const SOURCE_NAMES = Object.keys(SOURCES);
 
 export function coverSourcesFor(item) {
   if (item.kind === 'series') {
-    return item.collection === 'animes' ? ['anilist', 'kitsu', 'jikan', 'wikipedia'] : ['tvmaze', 'itunes-tv', 'wikipedia'];
+    if (item.collection === 'animes') return ['anilist', 'kitsu', 'jikan', 'wikipedia'];
+    return item.collection === 'novelas' ? ['wikipedia-es', 'tvmaze', 'itunes-tv', 'wikipedia'] : ['tvmaze', 'itunes-tv', 'wikipedia'];
   }
   if (item.kind === 'movie') return ['itunes-movie', 'wikipedia'];
   if (item.kind === 'game' || item.kind === 'program') return ['wikipedia'];
@@ -138,6 +143,18 @@ export async function findCoverUrl(item, fetcher, { skip, onResult } = {}) {
   return null;
 }
 
+// Foto de una temporada concreta (solo series de Marvel/DC/novelas; los animes usan la de la serie).
+export async function findSeasonCover(item, number, fetcher) {
+  if (item.kind !== 'series' || item.collection === 'animes' || number == null) return null;
+  const j = await req(fetcher, `https://api.tvmaze.com/singlesearch/shows?q=${q(item.title)}&embed=seasons`);
+  const hit = j?._embedded?.seasons?.find((x) => x.number === number && (x.image?.original ?? x.image?.medium));
+  if (hit) return { url: hit.image.original ?? hit.image.medium, source: 'tvmaze' };
+  const it = await req(fetcher, `https://itunes.apple.com/search?term=${q(item.title)}&media=tvShow&entity=tvSeason&limit=15`);
+  const re = new RegExp(`(season|temporada)\\s+${number}\\b`, 'i');
+  const m = (it?.results ?? []).find((r) => re.test(r.collectionName ?? '') && r.artworkUrl100);
+  return m ? { url: big(m.artworkUrl100), source: 'itunes-tv' } : null;
+}
+
 // Varias coincidencias de todas las fuentes, para elegir la carátula a mano.
 export async function searchCandidates(item, fetcher) {
   const all = [];
@@ -174,6 +191,7 @@ export async function testSources(fetcher) {
     'itunes-tv': { collection: 'marvel', kind: 'series', title: 'Loki' },
     'itunes-movie': { collection: 'marvel', kind: 'movie', title: 'Iron-Man', year: 2008 },
     wikipedia: { collection: 'programas', kind: 'program', title: 'Firefox' },
+    'wikipedia-es': { collection: 'novelas', kind: 'series', title: 'Tierra Brava' },
   };
   return Promise.all(SOURCE_NAMES.map(async (source) => {
     const t0 = Date.now();
@@ -198,6 +216,7 @@ export function createCoverQueue({
   onProgress = () => {}, onStored = () => {}, onSource = () => {},
 }) {
   const pending = [];
+  const seasonPending = [];
   const streak = new Map();
   const blockedUntil = new Map();
   let running = false, paused = false, done = 0, total = 0, busy = 0;
@@ -243,11 +262,27 @@ export function createCoverQueue({
     if (cover.blob) onStored(item, cover);
   }
 
+  async function processSeason({ item, number }) {
+    const sid = `${item.id}#s${number}`;
+    const c = await store.getCover(sid);
+    if (c && !(c.source === 'none' && c.retryAfter && c.retryAfter < Date.now())) return;
+    let found;
+    try { found = await findSeasonCover(item, number, fetcher); } catch { return; }
+    let cover = { blob: null, source: 'none' };
+    if (found) {
+      try { cover = { blob: await imageLoader(found.url), source: found.source }; } catch { return; }
+    }
+    await store.setCover(sid, cover);
+    if (cover.blob) onStored({ ...item, id: sid }, cover);
+  }
+
   async function worker() {
-    while (pending.length && !paused) {
-      await process(pending.shift());
-      done++;
-      onProgress({ done, total });
+    while ((pending.length || seasonPending.length) && !paused) {
+      if (pending.length) {
+        await process(pending.shift());
+        done++;
+        onProgress({ done, total });
+      } else await processSeason(seasonPending.shift());
       if (intervalMs) await sleep(intervalMs);
     }
   }
@@ -261,17 +296,26 @@ export function createCoverQueue({
   }
 
   return {
-    enqueue(items) {
+    enqueue(items, { first = false } = {}) {
       busy++;
       (async () => {
+        const front = [];
         for (const it of items) {
-          if (!coverSourcesFor(it).length || pending.some((p) => p.id === it.id)) continue;
+          if (!coverSourcesFor(it).length) continue;
+          const at = pending.findIndex((p) => p.id === it.id);
+          if (at >= 0) { if (first) front.push(...pending.splice(at, 1)); continue; }
+          if (it.seasons?.length > 1 && it.collection !== 'animes') {
+            for (const s of it.seasons) {
+              if (s.number != null && !seasonPending.some((x) => x.item.id === it.id && x.number === s.number)) seasonPending.push({ item: it, number: s.number });
+            }
+          }
           const c = await store.getCover(it.id);
           const retry = c?.source === 'none' && c.retryAfter && c.retryAfter < Date.now();
           if (c && !retry) continue; // ya tiene carátula, 'none' definitivo o 'manual'
-          pending.push(it);
+          (first ? front : pending).push(it);
           total++;
         }
+        pending.unshift(...front);
       })().finally(() => { busy--; loop(); });
     },
     pause() { paused = true; },

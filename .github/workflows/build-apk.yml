@@ -68,13 +68,10 @@ jobs:
         with:
           name: Lister
           path: Lister.apk
-      - name: Publish release (only when the version in package.json is new)
+      - name: Publish release (one per build, like Wallet, tag vVERSION-RUN)
         if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
-            echo "v$VERSION already exists, skipping"
-          else
-            gh release create "v$VERSION" Lister.apk --target "$GITHUB_SHA" --title "Lister $VERSION" --notes "Lister $VERSION"
-          fi
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}-${{ github.run_number }}
+          name: Lister ${{ env.VERSION }}
+          files: Lister.apk
