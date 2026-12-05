@@ -15,7 +15,7 @@ const baseFetch = hooks.fetcher ?? ((u, o) => fetch(u, o));
 // Límites de uso de cada servicio: milisegundos mínimos entre peticiones al mismo servidor.
 const fetcher = hooks.intervalMs === 0 ? baseFetch : createThrottledFetcher(baseFetch, {
   'api.jikan.moe': 1100, 'itunes.apple.com': 3000, 'kitsu.io': 300,
-  'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50,
+  'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50, 'shikimori.one': 400, 'v3.sg.media-imdb.com': 200,
 });
 const imageLoader = hooks.imageLoader ?? makeImageLoader(baseFetch);
 const coverUrls = new Map(); // id -> URL de la carátula (una sola por carátula)

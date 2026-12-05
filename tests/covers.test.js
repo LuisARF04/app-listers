@@ -25,12 +25,12 @@ const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
 const wikiHit = (src) => res({ originalimage: { source: src } });
 
 test('coverSourcesFor lists the fallback chain per kind', () => {
-  assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'jikan', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['tvmaze', 'itunes-tv', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['wikipedia-es', 'tvmaze', 'itunes-tv', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['itunes-movie', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'shikimori', 'jikan', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['tvmaze', 'imdb', 'itunes-tv', 'wikipedia', 'wikipedia-es']);
+  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['wikipedia-es', 'tvmaze', 'imdb', 'itunes-tv', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['imdb', 'itunes-movie', 'wikipedia', 'wikipedia-es']);
+  assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['wikipedia', 'wikipedia-es']);
+  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['wikipedia', 'wikipedia-es']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);
   assert.equal(coverSourceFor(it('animes', 'series', 'A')), 'anilist');
   assert.equal(coverSourceFor(it('juegos', 'tool', 'A')), null);
@@ -88,7 +88,7 @@ test('Wikipedia movie tries titles in order and stops at the first hit', async (
     [WIKI + 'Iron_Man_(film)']: wikiHit('U3'),
   });
   assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f), { url: 'U3', source: 'wikipedia' });
-  assert.deepEqual(f.calls.slice(1), [WIKI + 'Iron_Man_(2008_film)', WIKI + 'Iron_Man_(film)']);
+  assert.deepEqual(f.calls.slice(2), [WIKI + 'Iron_Man_(2008_film)', WIKI + 'Iron_Man_(film)']);
 });
 
 test('Wikipedia game uses the video game article', async () => {
@@ -112,7 +112,7 @@ test('a source that fails with an error is skipped; the next one answers and onR
   const seen = [];
   const got = await findCoverUrl(it('marvel', 'series', 'Loki'), f, { onResult: (n, s) => seen.push([n, s]) });
   assert.equal(got.source, 'itunes-tv');
-  assert.deepEqual(seen, [['tvmaze', 'error'], ['itunes-tv', 'ok']]);
+  assert.deepEqual(seen, [['tvmaze', 'error'], ['imdb', 'empty'], ['itunes-tv', 'ok']]);
 });
 
 test('an HTTP 403 counts as a failing source, not as "nothing found"', async () => {
@@ -165,7 +165,7 @@ test('testSources reports each source as ok or failing', async () => {
   const by = Object.fromEntries(out.map((r) => [r.source, r.ok]));
   assert.equal(by.tvmaze, true);
   assert.equal(by.kitsu, false);
-  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'jikan', 'tvmaze', 'itunes-tv', 'itunes-movie', 'wikipedia', 'wikipedia-es']);
+  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'jikan', 'shikimori', 'imdb', 'tvmaze', 'itunes-tv', 'itunes-movie', 'wikipedia', 'wikipedia-es']);
 });
 
 const opts = (fetcher, store, extra = {}) => ({ fetcher, store, intervalMs: 0, retryMs: 0, imageLoader: async (u) => `BLOB(${u})`, ...extra });
@@ -344,4 +344,22 @@ test('enqueue con first:true pasa los títulos al frente de la cola', async () =
   q.resume();
   await q.idle();
   assert.deepEqual(order, ['C', 'A', 'B']);
+});
+
+test('Shikimori: imagen original con dominio completo', async () => {
+  const f = fake({
+    'https://graphql.anilist.co': res({ data: { Page: { media: [] } } }),
+    'https://kitsu.io/api/edge/anime?filter[text]=Naruto&page[limit]=5': res({ data: [] }),
+    'https://shikimori.one/api/animes?search=Naruto&limit=5': res([{ name: 'Naruto', aired_on: '2002-10-03', image: { original: '/system/animes/original/20.jpg' } }]),
+  });
+  assert.deepEqual(await findCoverUrl(it('animes', 'series', 'Naruto'), f), { url: 'https://shikimori.one/system/animes/original/20.jpg', source: 'shikimori' });
+});
+
+test('IMDb: película filtra por tipo y prefiere el año; imagen reducida a 500px', async () => {
+  const f = fake({ 'https://v3.sg.media-imdb.com/suggestion/x/Iron-Man.json': res({ d: [
+    { l: 'Iron Man', y: 2008, qid: 'tvSeries', i: { imageUrl: 'https://m.media-amazon.com/images/M/S._V1_.jpg' } },
+    { l: 'Iron Man 2', y: 2010, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/B._V1_.jpg' } },
+    { l: 'Iron Man', y: 2008, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/A._V1_.jpg' } }] }) });
+  assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f),
+    { url: 'https://m.media-amazon.com/images/M/A._V1_QL80_UX500_.jpg', source: 'imdb' });
 });

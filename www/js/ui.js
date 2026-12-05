@@ -20,14 +20,16 @@ const ICONS = {
   window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01"/>',
   wrench: '<path d="M14.5 6.5a4 4 0 0 0 4.9 4.9L20 12l-8 8a2.1 2.1 0 0 1-3-3l8-8z"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
+  gear: '<path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  chev: '<path d="M9 6l6 6-6 6"/>',
 };
 export const icon = (n) => `<span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] ?? ''}</svg></span>`;
 
 export function fmtBytes(b) {
   const gb = b / 1024 ** 3;
-  if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
-  if (gb >= 1) return `${gb.toFixed(gb >= 100 ? 0 : 1)} GB`;
+  const n = (v, d) => v.toLocaleString('es', { minimumFractionDigits: d, maximumFractionDigits: d });
+  if (gb >= 1024) return `${n(gb / 1024, 2)} TB`;
+  if (gb >= 1) return `${n(gb, gb >= 100 ? 0 : 1)} GB`;
   return `${Math.max(1, Math.round(b / 1024 ** 2))} MB`;
 }
 const fmtN = (n) => n.toLocaleString('es');
@@ -55,16 +57,18 @@ export function homeView(collections, { intro = false } = {}) {
   let titles = 0, files = 0, bytes = 0;
   const rows = COLLECTIONS.map((c, i) => {
     const items = collections[c.key]?.items ?? [];
-    const f = items.reduce((s, it) => s + it.files, 0);
     const b = items.reduce((s, it) => s + it.bytes, 0);
-    titles += items.length; files += f; bytes += b;
+    titles += items.length; files += items.reduce((s, it) => s + it.files, 0); bytes += b;
     return `<a class="hrow" data-tile href="#/c/${c.key}" style="--h:${c.hue};--i:${i}">
-      <span class="hname">${esc(c.name)}</span>
-      <span class="hmeta">${plural(items.length, 'título', 'títulos')}<br>${fmtBytes(b)}</span></a>`;
+      <span class="hico">${icon(c.icon)}</span>
+      <span class="hname">${esc(c.name)}<small>${items.length ? `${plural(items.length, 'título', 'títulos')} · ${fmtBytes(b)}` : 'Sin listado'}</small></span>
+      ${icon('chev')}</a>`;
   }).join('');
-  return `${bar({ title: 'Lister', settings: true })}<main class="${intro ? 'intro' : ''}">
-    <p class="lede">${plural(titles, 'título', 'títulos')} · ${plural(files, 'archivo', 'archivos')} · ${fmtBytes(bytes)}</p>
-    <nav class="hrows">${rows}</nav>
+  return `<header class="bar home"><h1>Lister</h1>
+      <a class="icon-btn" href="#/ajustes" aria-label="Ajustes">${icon('gear')}</a></header>
+    <main class="${intro ? 'intro' : ''}">
+    <div class="stats"><div><b>${fmtN(titles)}</b><span>títulos</span></div><div><b>${fmtN(files)}</b><span>archivos</span></div><div><b>${fmtBytes(bytes)}</b><span>en total</span></div></div>
+    <nav class="group">${rows}</nav>
     <p class="foot">${loadButton('btn ghost')}</p></main>`;
 }
 
@@ -113,6 +117,12 @@ export function collectionView(def, items, query = '') {
     <div id="results">${gridHtml(items)}</div></main>`;
 }
 
+export function seasonTitle(s) {
+  const years = /\[(\d{4}(?:\s*-\s*\d{4})?)\]/.exec(s.label)?.[1]?.replace(/\s/g, '');
+  if (s.number == null) return s.label.replace(/_\s/g, ': ').replace(/\s*\[(HD|IMAX HD)\]/g, '');
+  return `Temporada ${s.number}${years ? ` · ${years}` : ''}`;
+}
+
 export const mediaText = (m) => [m?.qualities?.join(' / '), m?.audio?.length ? `Audio ${m.audio.join(' e ')}` : ''].filter(Boolean).join(' · ');
 export const seasonCoverId = (it, s) => `${it.id}#s${s.number ?? 0}`;
 
@@ -123,7 +133,7 @@ function seasonHtml(s, it) {
     ? `<div class="poster sthumb" data-cover="${esc(seasonCoverId(it, s))}" data-fallback="${esc(it.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(String(s.number))}</span></div>` : '';
   const media = mediaText(s.media);
   return `<section class="season${showThumb ? ' withthumb' : ''}" data-season>${thumb}<div class="sbody">
-    <h3>${esc(s.label.replace(/_\s/g, ': ').replace(/\s*\[HD\]$/, ''))}</h3>
+    <h3>${esc(seasonTitle(s))}</h3>
     <div class="meta"><span>${plural(s.episodes, 'episodio', 'episodios')}</span><span>${fmtBytes(s.bytes)}</span>
       ${s.airing ? '<span class="pill warn">en emisión</span>' : s.emptyFiles ? `<span class="pill warn">${fmtN(s.emptyFiles)} sin descargar</span>` : s.episodes ? '<span class="pill">completa</span>' : ''}</div>
     ${media ? `<div class="meta"><span>${esc(media)}</span></div>` : ''}
@@ -166,7 +176,7 @@ export function coverSheet({ canSearch, candidates, message }) {
 
 export const SOURCE_LABELS = {
   anilist: 'AniList', kitsu: 'Kitsu', jikan: 'Jikan', tvmaze: 'TVMaze',
-  'itunes-tv': 'Apple series', 'itunes-movie': 'Apple películas', wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)',
+  'itunes-tv': 'Apple series', 'itunes-movie': 'Apple películas', wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb',
 };
 
 export function sourcesResultHtml(list) {
@@ -184,25 +194,35 @@ export function settingsView({ theme, collections, progress, coverCounts, versio
   const rows = COLLECTIONS.map((c) => {
     const m = collections[c.key]?.meta;
     const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
-    return `<div class="row"><div>${esc(c.name)}<small>${m ? `${esc(m.fileName)} · cargado el ${esc(when)}` : 'Sin listado'}</small></div></div>`;
+    return `<div class="row"><div>${esc(c.name)}<small>${m ? `${esc(m.fileName)} · ${esc(when)}` : 'Sin listado'}</small></div></div>`;
   }).join('');
   const covers = coverCounts
     ? `${fmtN(coverCounts.con)} de ${fmtN(coverCounts.total)} con carátula${progress && progress.done < progress.total ? ' · buscando…' : ''}`
     : 'Calculando…';
   return `${bar({ title: 'Ajustes', back: '#/' })}<main>
-    <div class="row"><div>Tema<small>${theme === 'dark' ? 'Oscuro' : 'Claro'}</small></div>
-      <button class="btn ghost" id="theme">Cambiar a ${theme === 'dark' ? 'claro' : 'oscuro'}</button></div>
-    <div class="row"><div>Actualizar catálogo<small>Abre un listado .lst nuevo</small></div>
-      ${loadButton()}</div>
-    <div class="row"><div>Carátulas<small id="cover-progress">${covers}</small></div>
-      <a class="btn ghost" href="#/ajustes/caratulas" id="covers-link">Ver cuáles</a></div>
-    <div class="row col"><div>Fuentes de carátulas<small>Comprueba qué servicios responden desde tu conexión.</small>
-      <div id="sources-result" class="srcs">${healthHtml(health)}</div></div>
-      <button class="btn ghost" id="sources-test">Probar conexión</button></div>
-    <div class="row"><div>Actualizar la app<small id="version-line">${version ? `Versión instalada: ${esc(version)}` : 'Versión de navegador'}</small>
-      <small id="update-result"></small></div>
-      <button class="btn ghost" id="update-check">Buscar actualización</button></div>
-    ${rows}</main>`;
+    <h2 class="sec">Apariencia</h2>
+    <div class="group">
+      <div class="row"><div>Tema<small>${theme === 'dark' ? 'Oscuro' : 'Claro'}</small></div>
+        <button class="btn ghost" id="theme">Usar ${theme === 'dark' ? 'claro' : 'oscuro'}</button></div>
+    </div>
+    <h2 class="sec">Catálogo</h2>
+    <div class="group">
+      <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
+      ${rows}
+    </div>
+    <h2 class="sec">Carátulas</h2>
+    <div class="group">
+      <div class="row"><div>Estado<small id="cover-progress">${covers}</small></div>
+        <a class="btn ghost" href="#/ajustes/caratulas" id="covers-link">Ver cuáles</a></div>
+      <div class="row col"><div>Fuentes<small>Comprueba qué servicios responden desde tu conexión.</small>
+        <div id="sources-result" class="srcs">${healthHtml(health)}</div></div>
+        <button class="btn ghost" id="sources-test">Probar conexión</button></div>
+    </div>
+    <h2 class="sec">Aplicación</h2>
+    <div class="group">
+      <div class="row"><div>Versión ${version ? esc(version) : ''}<small id="update-result">Busca si hay una versión nueva</small></div>
+        <button class="btn ghost" id="update-check">Buscar</button></div>
+    </div></main>`;
 }
 
 export function updateResultHtml(res) {

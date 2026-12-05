@@ -43,6 +43,19 @@ const SOURCES = {
       .map((d) => ({ title: d.title, year: d.aired?.prop?.from?.year ?? null, url: d.images?.jpg?.large_image_url, source: 'jikan' }))
       .filter((c) => c.url);
   },
+  async shikimori(item, fetcher) {
+    const j = await req(fetcher, `https://shikimori.one/api/animes?search=${q(item.title)}&limit=5`);
+    return (Array.isArray(j) ? j : [])
+      .map((a) => ({ title: a.name, year: yearOf(a.aired_on), url: a.image?.original && !/missing/.test(a.image.original) ? new URL(a.image.original, 'https://shikimori.one').href : null, source: 'shikimori' }))
+      .filter((c) => c.url);
+  },
+  async imdb(item, fetcher) {
+    const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${q(item.title)}.json`);
+    const want = item.kind === 'movie' ? /movie|tvMovie|video/ : /tvSeries|tvMiniSeries/;
+    return (j?.d ?? [])
+      .filter((d) => want.test(d.qid ?? '') && d.i?.imageUrl)
+      .map((d) => ({ title: d.l, year: d.y ?? null, url: d.i.imageUrl.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'imdb' }));
+  },
   async tvmaze(item, fetcher) {
     const j = await req(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
     return (j ?? [])
@@ -102,11 +115,11 @@ export const SOURCE_NAMES = Object.keys(SOURCES);
 
 export function coverSourcesFor(item) {
   if (item.kind === 'series') {
-    if (item.collection === 'animes') return ['anilist', 'kitsu', 'jikan', 'wikipedia'];
-    return item.collection === 'novelas' ? ['wikipedia-es', 'tvmaze', 'itunes-tv', 'wikipedia'] : ['tvmaze', 'itunes-tv', 'wikipedia'];
+    if (item.collection === 'animes') return ['anilist', 'kitsu', 'shikimori', 'jikan', 'wikipedia'];
+    return item.collection === 'novelas' ? ['wikipedia-es', 'tvmaze', 'imdb', 'itunes-tv', 'wikipedia'] : ['tvmaze', 'imdb', 'itunes-tv', 'wikipedia', 'wikipedia-es'];
   }
-  if (item.kind === 'movie') return ['itunes-movie', 'wikipedia'];
-  if (item.kind === 'game' || item.kind === 'program') return ['wikipedia'];
+  if (item.kind === 'movie') return ['imdb', 'itunes-movie', 'wikipedia', 'wikipedia-es'];
+  if (item.kind === 'game' || item.kind === 'program') return ['wikipedia', 'wikipedia-es'];
   return [];
 }
 
@@ -186,7 +199,9 @@ export async function testSources(fetcher) {
   const sample = {
     anilist: { collection: 'animes', kind: 'series', title: 'Naruto' },
     kitsu: { collection: 'animes', kind: 'series', title: 'Naruto' },
+    shikimori: { collection: 'animes', kind: 'series', title: 'Naruto' },
     jikan: { collection: 'animes', kind: 'series', title: 'Naruto' },
+    imdb: { collection: 'marvel', kind: 'movie', title: 'Iron Man', year: 2008 },
     tvmaze: { collection: 'marvel', kind: 'series', title: 'Loki' },
     'itunes-tv': { collection: 'marvel', kind: 'series', title: 'Loki' },
     'itunes-movie': { collection: 'marvel', kind: 'movie', title: 'Iron-Man', year: 2008 },
