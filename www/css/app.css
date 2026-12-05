@@ -162,3 +162,7 @@ main{padding:0 16px}
 .seg button.on{background:var(--surface);box-shadow:0 1px 3px rgb(0 0 0 / .2)}
 .row.col{flex-direction:column;align-items:stretch}
 .row.col>.btn{align-self:flex-start}
+
+/* Programas: el logo se ve entero, centrado sobre su color */
+.poster[data-cover^="programas:"] .art{background-size:62%;background-repeat:no-repeat;background-position:center}
+.crow .poster[data-cover^="programas:"] .art,.sthumb[data-cover^="programas:"] .art{background-size:78%}

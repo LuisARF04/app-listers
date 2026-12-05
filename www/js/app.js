@@ -16,7 +16,7 @@ const baseFetch = hooks.fetcher ?? ((u, o) => fetch(u, o));
 // Límites de uso de cada servicio: milisegundos mínimos entre peticiones al mismo servidor.
 const fetcher = hooks.intervalMs === 0 ? baseFetch : createThrottledFetcher(baseFetch, {
   'api.jikan.moe': 1100, 'itunes.apple.com': 3000, 'kitsu.io': 300,
-  'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50, 'shikimori.one': 400, 'v3.sg.media-imdb.com': 200,
+  'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50, 'shikimori.one': 400, 'www.wikidata.org': 100, 'www.ecured.cu': 300, 'v3.sg.media-imdb.com': 200,
 });
 const imageLoader = hooks.imageLoader ?? makeImageLoader(baseFetch);
 const coverUrls = new Map(); // id -> URL de la carátula (una sola por carátula)
@@ -85,7 +85,8 @@ async function boot() {
   navigator.storage?.persist?.().catch(() => {});
   // Las carátulas de versiones anteriores pudieron guardarse corruptas: se vuelven a bajar una vez.
   // covers-v3: se aceptaban resultados de otro año o con otro nombre; se vuelven a buscar (las manuales se conservan).
-  if (!(await store.getFlag('covers-v3'))) { await store.clearAutoCovers(); await store.setFlag('covers-v2'); await store.setFlag('covers-v3'); }
+  // covers-v4: año estricto, EcuRed para novelas y logos para programas: se vuelven a buscar (las manuales se conservan).
+  if (!(await store.getFlag('covers-v4'))) { await store.clearAutoCovers(); for (const f of ['covers-v2', 'covers-v3', 'covers-v4']) await store.setFlag(f); }
   await preloadCovers();
   ctx.collections = await store.loadAll();
   if (!Object.keys(ctx.collections).length) {
@@ -404,7 +405,7 @@ function openCoverSheet(item, state = {}) {
     b.onclick = async () => {
       const c = state.candidates[Number(b.dataset.cand)];
       try {
-        await setManualCover(item, await imageLoader(c.url));
+        await setManualCover(item, await imageLoader(c.url, item));
         close();
         toast('Carátula cambiada');
       } catch { openCoverSheet(item, { candidates: state.candidates, message: 'No se pudo descargar esa imagen.' }); }

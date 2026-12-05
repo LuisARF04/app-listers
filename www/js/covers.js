@@ -22,6 +22,29 @@ const yearOf = (d) => (d ? Number(String(d).slice(0, 4)) || null : null);
 const big = (u) => u.replace(/\d+x\d+bb/, '600x600bb');
 const wikiBase = (lang) => `https://${lang}.wikipedia.org/api/rest_v1/page/summary/`;
 
+// Nombre limpio de un programa a partir del nombre del instalador.
+const PROGRAM_ALIASES = {
+  vscode: 'Visual Studio Code', idm: 'Internet Download Manager', node: 'Node.js', githubdesktop: 'GitHub Desktop',
+  potplayer: 'PotPlayer', msiafterburner: 'MSI Afterburner', psiphon3: 'Psiphon', psiphon: 'Psiphon',
+  esetnod32: 'ESET NOD32 Antivirus', dbbrowsersqlite: 'DB Browser for SQLite', directx: 'DirectX',
+  microsoftnetframework: '.NET Framework', microsoftvisualc: 'Microsoft Visual C++', jdownloader: 'JDownloader',
+  driverpack: 'DriverPack Solution', telegramdesktop: 'Telegram', totalcommander: 'Total Commander',
+  protonvpn: 'Proton VPN', trafficmonitor: 'TrafficMonitor', opencodec: 'OpenCodec', microsoftoffice: 'Microsoft Office',
+  dolbyaudio: 'Dolby Atmos', drawio: 'draw.io', microsoftwindows: 'Microsoft Windows', mkvtoolnix: 'MKVToolNix',
+};
+const JUNK = /^(setup\d*|installer|install|x64|x86|amd64|arm64|win64|win32|64|32|bit|build|portable|full|final)$/i;
+export function programSearchName(title) {
+  const words = String(title)
+    .replace(/\.(exe|msi|zip|rar|7z)$/i, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[-_()]+/g, ' ').split(/\s+/).filter(Boolean)
+    .filter((w) => !JUNK.test(w) && !/^v?\d[\d.]*$/i.test(w) && !/^\d+bit$/i.test(w));
+  const clean = words.join(' ').replace(/\bGit Hub\b/g, 'GitHub').replace(/\bMSIAfterburner/i, 'MSI Afterburner').trim();
+  const key = clean.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const name = PROGRAM_ALIASES[key] ?? clean;
+  return name === name.toLowerCase() ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+}
+
 const SOURCES = {
   async anilist(item, fetcher) {
     const body = JSON.stringify({
@@ -59,6 +82,39 @@ const SOURCES = {
     return (j?.d ?? [])
       .filter((d) => want.test(d.qid ?? '') && d.i?.imageUrl)
       .map((d) => ({ title: d.l, year: d.y ?? null, url: d.i.imageUrl.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'imdb' }));
+  },
+  async wikidata(item, fetcher) {
+    const name = programSearchName(item.title);
+    const W = 'https://www.wikidata.org/w/api.php?';
+    const found = await req(fetcher, `${W}action=wbsearchentities&search=${q(name)}&language=en&limit=5&format=json&origin=*`);
+    const hits = (found?.search ?? []).filter((h) => titleMatches({ title: name }, { title: h.label }));
+    if (!hits.length) return [];
+    const ent = await req(fetcher, `${W}action=wbgetentities&ids=${hits.map((h) => h.id).join('%7C')}&props=claims&format=json&origin=*`);
+    const out = [];
+    for (const h of hits) {
+      const c = ent?.entities?.[h.id]?.claims ?? {};
+      const file = (c.P2910 ?? c.P154 ?? [])[0]?.mainsnak?.datavalue?.value;
+      if (file) out.push({ title: h.label, year: null, url: `https://commons.wikimedia.org/wiki/Special:FilePath/${q(file.replace(/ /g, '_'))}?width=256`, source: 'wikidata' });
+    }
+    return out;
+  },
+  async ecured(item, fetcher) {
+    const E = 'https://www.ecured.cu/api.php?';
+    const s = await req(fetcher, `${E}action=query&list=search&srsearch=${q(item.title)}&srlimit=3&format=json&origin=*`);
+    const out = [];
+    for (const hit of s?.query?.search ?? []) {
+      if (!titleMatches(item, { title: hit.title })) continue;
+      const j = await req(fetcher, `${E}action=query&titles=${q(hit.title)}&prop=pageimages%7Cimages&piprop=original&format=json&origin=*`);
+      const page = Object.values(j?.query?.pages ?? {})[0];
+      let url = page?.original?.source ?? null;
+      if (!url) {
+        const img = (page?.images ?? []).map((i) => i.title.replace(/^[^:]+:/, ''))
+          .find((n) => /\.(jpe?g|png|webp)$/i.test(n) && !/logo|icono|icon|bandera|escudo|flag/i.test(n));
+        if (img) url = `https://www.ecured.cu/Especial:FilePath/${q(img.replace(/ /g, '_'))}`;
+      }
+      if (url) { out.push({ title: hit.title, year: null, url: url.startsWith('//') ? `https:${url}` : url, source: 'ecured' }); break; }
+    }
+    return out;
   },
   async tvmaze(item, fetcher) {
     const j = await req(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
@@ -120,11 +176,11 @@ export const SOURCE_NAMES = Object.keys(SOURCES);
 export function coverSourcesFor(item) {
   if (item.kind === 'series') {
     if (item.collection === 'animes') return ['anilist', 'kitsu', 'shikimori', 'jikan', 'wikipedia'];
-    return item.collection === 'novelas' ? ['wikipedia-es', 'tvmaze', 'imdb', 'itunes-tv', 'wikipedia'] : ['tvmaze', 'imdb', 'itunes-tv', 'wikipedia', 'wikipedia-es'];
+    return item.collection === 'novelas' ? ['ecured', 'wikipedia-es', 'tvmaze', 'imdb', 'wikipedia'] : ['tvmaze', 'imdb', 'itunes-tv', 'wikipedia', 'wikipedia-es'];
   }
   if (item.kind === 'movie') return ['imdb', 'itunes-movie', 'wikipedia', 'wikipedia-es'];
   if (item.kind === 'game') return ['wikipedia', 'imdb', 'wikipedia-es'];
-  if (item.kind === 'program') return ['wikipedia', 'wikipedia-es'];
+  if (item.kind === 'program') return ['wikidata'];
   return [];
 }
 
@@ -144,12 +200,15 @@ function nameScore(a, b) {
 }
 export function titleMatches(item, c) {
   if (!c.title) return true;
-  return Math.max(...[c.title, ...(c.alt ?? [])].filter(Boolean).map((t) => nameScore(item.title, t))) >= 0.5;
+  const mine = item.kind === 'program' ? programSearchName(item.title) : item.title;
+  return Math.max(...[c.title, ...(c.alt ?? [])].filter(Boolean).map((t) => nameScore(mine, t))) >= 0.5;
 }
 export function yearMatches(item, c) {
   if (!item.year || !c.year) return true;
   // Una serie puede venir de una temporada posterior: vale si empezó antes (o un año después como mucho).
-  return item.kind === 'series' ? c.year <= item.year + 1 : Math.abs(c.year - item.year) <= 1;
+  const nums = (item.seasons ?? []).map((x) => x.number ?? 1);
+  const laterSeason = item.kind === 'series' && nums.length > 0 && Math.min(...nums) > 1;
+  return laterSeason ? c.year <= item.year + 1 : Math.abs(c.year - item.year) <= 1;
 }
 function pick(list, item) {
   const ok = list.filter((c) => titleMatches(item, c) && yearMatches(item, c));
@@ -234,6 +293,8 @@ export async function testSources(fetcher) {
     'itunes-tv': { collection: 'marvel', kind: 'series', title: 'Loki' },
     'itunes-movie': { collection: 'marvel', kind: 'movie', title: 'Iron-Man', year: 2008 },
     wikipedia: { collection: 'programas', kind: 'program', title: 'Firefox' },
+    wikidata: { collection: 'programas', kind: 'program', title: 'Firefox' },
+    ecured: { collection: 'novelas', kind: 'series', title: 'Los Hijos de Pandora' },
     'wikipedia-es': { collection: 'novelas', kind: 'series', title: 'Tierra Brava' },
   };
   return Promise.all(SOURCE_NAMES.map(async (source) => {
@@ -295,7 +356,7 @@ export function createCoverQueue({
     } catch { return; } // sin red o límite repetido: se reintenta en otra ocasión
     let cover;
     if (r.found) {
-      try { cover = { blob: await imageLoader(r.found.url), source: r.found.source }; }
+      try { cover = { blob: await imageLoader(r.found.url, item), source: r.found.source }; }
       catch { return; } // imagen rota: no se guarda nada
     } else {
       cover = r.errored ? { blob: null, source: 'none', retryAfter: Date.now() + 6 * 3600 * 1000 } : { blob: null, source: 'none' };

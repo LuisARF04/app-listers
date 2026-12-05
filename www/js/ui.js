@@ -243,7 +243,7 @@ export function coverSheet({ canSearch, candidates, message }) {
 
 export const SOURCE_LABELS = {
   anilist: 'AniList', kitsu: 'Kitsu', jikan: 'Jikan', tvmaze: 'TVMaze',
-  'itunes-tv': 'Apple series', 'itunes-movie': 'Apple películas', wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb',
+  'itunes-tv': 'Apple series', 'itunes-movie': 'Apple películas', wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', wikidata: 'Wikidata (logos)', ecured: 'EcuRed',
 };
 
 export function sourcesResultHtml(list) {

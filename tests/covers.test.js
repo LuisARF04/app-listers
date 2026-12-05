@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  findSeasonCover, coverSourcesFor, coverSourceFor, findCoverUrl, searchCandidates, createCoverQueue,
+  programSearchName, findSeasonCover, coverSourcesFor, coverSourceFor, findCoverUrl, searchCandidates, createCoverQueue,
   createThrottledFetcher, testSources, coverState,
 } from '../www/js/covers.js';
 import { createStore, memoryAdapter } from '../www/js/store.js';
@@ -27,10 +27,10 @@ const wikiHit = (src) => res({ originalimage: { source: src } });
 test('coverSourcesFor lists the fallback chain per kind', () => {
   assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'shikimori', 'jikan', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['tvmaze', 'imdb', 'itunes-tv', 'wikipedia', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['wikipedia-es', 'tvmaze', 'imdb', 'itunes-tv', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['ecured', 'wikipedia-es', 'tvmaze', 'imdb', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['imdb', 'itunes-movie', 'wikipedia', 'wikipedia-es']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['wikipedia', 'imdb', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['wikipedia', 'wikipedia-es']);
+  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['wikidata']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);
   assert.equal(coverSourceFor(it('animes', 'series', 'A')), 'anilist');
   assert.equal(coverSourceFor(it('juegos', 'tool', 'A')), null);
@@ -98,10 +98,10 @@ test('Wikipedia game uses the video game article', async () => {
 
 test('Wikipedia falls back to a title search when the direct names miss', async () => {
   const f = fake({
-    'https://en.wikipedia.org/w/rest.php/v1/search/title?q=Zed%20software&limit=3': res({ pages: [{ key: 'Zed_(editor)' }] }),
-    [WIKI + 'Zed_(editor)']: wikiHit('Z'),
+    'https://en.wikipedia.org/w/rest.php/v1/search/title?q=Zed%20video%20game&limit=3': res({ pages: [{ key: 'Zed_(game)' }] }),
+    [WIKI + 'Zed_(game)']: wikiHit('Z'),
   });
-  assert.equal((await findCoverUrl(it('programas', 'program', 'Zed'), f)).url, 'Z');
+  assert.equal((await findCoverUrl(it('juegos', 'game', 'Zed'), f)).url, 'Z');
 });
 
 test('a source that fails with an error is skipped; the next one answers and onResult reports both', async () => {
@@ -165,7 +165,7 @@ test('testSources reports each source as ok or failing', async () => {
   const by = Object.fromEntries(out.map((r) => [r.source, r.ok]));
   assert.equal(by.tvmaze, true);
   assert.equal(by.kitsu, false);
-  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'jikan', 'shikimori', 'imdb', 'tvmaze', 'itunes-tv', 'itunes-movie', 'wikipedia', 'wikipedia-es']);
+  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'jikan', 'shikimori', 'imdb', 'wikidata', 'ecured', 'tvmaze', 'itunes-tv', 'itunes-movie', 'wikipedia', 'wikipedia-es']);
 });
 
 const opts = (fetcher, store, extra = {}) => ({ fetcher, store, intervalMs: 0, retryMs: 0, imageLoader: async (u) => `BLOB(${u})`, ...extra });
@@ -295,7 +295,7 @@ const WIKI_ES = 'https://es.wikipedia.org/api/rest_v1/page/summary/';
 test('novelas cubanas: Wikipedia en español primero, con el nombre de telenovela cubana', async () => {
   const f = fake({ [WIKI_ES + 'Tierra_Brava_(telenovela_cubana)']: wikiHit('ES1') });
   assert.deepEqual(await findCoverUrl(it('novelas', 'series', 'Tierra Brava'), f), { url: 'ES1', source: 'wikipedia-es' });
-  assert.equal(f.calls[0], WIKI_ES + 'Tierra_Brava_(telenovela_cubana)');
+  assert.equal(f.calls[1], WIKI_ES + 'Tierra_Brava_(telenovela_cubana)', 'tras EcuRed');
 });
 
 test('foto de temporada: TVMaze entrega la imagen de cada temporada en una sola petición', async () => {
@@ -374,9 +374,10 @@ test('año: una película de otro año no se acepta y se pasa a la siguiente fue
 
 test('año: una temporada posterior acepta la serie que empezó antes, no una que empezó después', async () => {
   const ok = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki', premiered: '2021-06-09', image: { original: 'L' } } }]) });
-  assert.equal((await findCoverUrl(it('marvel', 'series', 'Loki', 2023), ok)).url, 'L');
+  const loki2 = { ...it('marvel', 'series', 'Loki', 2023), seasons: [{ number: 2 }] };
+  assert.equal((await findCoverUrl(loki2, ok)).url, 'L');
   const bad = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki', premiered: '2030-01-01', image: { original: 'X' } } }]) });
-  assert.equal((await findCoverUrl(it('marvel', 'series', 'Loki', 2023), bad))?.url ?? null, null);
+  assert.equal((await findCoverUrl(loki2, bad))?.url ?? null, null);
 });
 
 test('título: un resultado con otro nombre no se acepta', async () => {
@@ -385,12 +386,52 @@ test('título: un resultado con otro nombre no se acepta', async () => {
 });
 
 test('Wikipedia se identifica con Api-User-Agent (sin eso Wikimedia rechaza)', async () => {
-  const f = fake({ [WIKI + 'Firefox']: wikiHit('W') });
-  await findCoverUrl(it('programas', 'program', 'Firefox'), f);
+  const f = fake({ [WIKI + 'Hades_(video_game)']: wikiHit('W') });
+  await findCoverUrl(it('juegos', 'game', 'Hades'), f);
+  assert.equal(f.calls[0], WIKI + 'Hades_(video_game)');
   assert.match(f.opts[0]?.headers?.['Api-User-Agent'] ?? '', /Lister/);
 });
 
 test('IMDb también sirve para juegos (videoGame)', async () => {
   const f = fake({ 'https://v3.sg.media-imdb.com/suggestion/x/Hades%202020.json': res({ d: [{ l: 'Hades', y: 2020, qid: 'videoGame', i: { imageUrl: 'https://m/H._V1_.jpg' } }] }) });
   assert.equal((await findCoverUrl(it('juegos', 'game', 'Hades', 2020), f)).source, 'imdb');
+});
+
+test('programSearchName limpia instaladores, versiones y arquitecturas', () => {
+  assert.equal(programSearchName('Firefox Setup 138.0.1'), 'Firefox');
+  assert.equal(programSearchName('Git-2.51.0-64-bit'), 'Git');
+  assert.equal(programSearchName('GitHubDesktopSetup-x64'), 'GitHub Desktop');
+  assert.equal(programSearchName('node-v24.16.0-x64'), 'Node.js');
+  assert.equal(programSearchName('python-3.14.5-amd64'), 'Python');
+  assert.equal(programSearchName('VS Code Setup 1.109.0'), 'Visual Studio Code');
+  assert.equal(programSearchName('IDM 6.43.2'), 'Internet Download Manager');
+  assert.equal(programSearchName('PotPlayerSetup64'), 'PotPlayer');
+  assert.equal(programSearchName('MSIAfterburnerSetup465'), 'MSI Afterburner');
+  assert.equal(programSearchName('Telegram Desktop'), 'Telegram');
+});
+
+test('Wikidata: icono o logo del programa desde Commons, tamaño 256', async () => {
+  const W = 'https://www.wikidata.org/w/api.php?';
+  const f = fake({
+    [W + 'action=wbsearchentities&search=Firefox&language=en&limit=5&format=json&origin=*']: res({ search: [{ id: 'Q698', label: 'Firefox' }] }),
+    [W + 'action=wbgetentities&ids=Q698&props=claims&format=json&origin=*']: res({ entities: { Q698: { claims: { P154: [{ mainsnak: { datavalue: { value: 'Firefox logo, 2019.svg' } } }] } } } }),
+  });
+  assert.deepEqual(await findCoverUrl(it('programas', 'program', 'Firefox Setup 138.0.1'), f),
+    { url: 'https://commons.wikimedia.org/wiki/Special:FilePath/Firefox_logo%2C_2019.svg?width=256', source: 'wikidata' });
+});
+
+test('EcuRed: busca la telenovela y toma su imagen', async () => {
+  const E = 'https://www.ecured.cu/api.php?';
+  const f = fake({
+    [E + 'action=query&list=search&srsearch=Los%20Hijos%20de%20Pandora&srlimit=3&format=json&origin=*']: res({ query: { search: [{ title: 'Los Hijos de Pandora' }] } }),
+    [E + 'action=query&titles=Los%20Hijos%20de%20Pandora&prop=pageimages%7Cimages&piprop=original&format=json&origin=*']: res({ query: { pages: { 1: { title: 'Los Hijos de Pandora', images: [{ title: 'Archivo:Cubavision logo.png' }, { title: 'Archivo:Loshijosdepandora.jpg' }] } } } }),
+  });
+  assert.deepEqual(await findCoverUrl(it('novelas', 'series', 'Los Hijos de Pandora', 2022), f),
+    { url: 'https://www.ecured.cu/Especial:FilePath/Loshijosdepandora.jpg', source: 'ecured' });
+});
+
+test('año estricto en series de una sola temporada (otra novela homónima de otro año no vale)', async () => {
+  const f = fake({ 'https://api.tvmaze.com/search/shows?q=Los%20Hijos%20de%20Pandora': res([{ show: { name: 'Los hijos de Pandora', premiered: '1998-01-01', image: { original: 'VIEJA' } } }]) });
+  const got = await findCoverUrl(it('novelas', 'series', 'Los Hijos de Pandora', 2022), f);
+  assert.notEqual(got?.url, 'VIEJA');
 });
