@@ -248,6 +248,10 @@ try:
 
             page.goto(f"http://localhost:{PORT}/index.html#/c/juegos")
             page.wait_for_selector("[data-card]")
+            ratio = page.evaluate("(() => { const r = document.querySelector('[data-card] .poster').getBoundingClientRect(); return r.width / r.height; })()")
+            check(abs(ratio - 1) < 0.02, f"carátulas de juegos cuadradas ({ratio:.2f})")
+            page.goto(f"http://localhost:{PORT}/index.html#/c/juegos")
+            page.wait_for_selector("[data-card]")
             page.click("[data-card]:has-text('Balatro')")
             page.wait_for_selector(".kv")
             check(page.locator("text=1.0.8").count() >= 1, "Balatro muestra versión 1.0.8")

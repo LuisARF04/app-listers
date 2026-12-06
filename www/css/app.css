@@ -202,5 +202,8 @@ main{padding:0 16px}
 .btn.ghost.danger{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
 .sheet .btn.on{outline:2px solid var(--acc)}
 [data-card],[data-prow]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
-/* Juegos: el icono cuadrado de Nintendo se ve entero */
-.poster[data-cover^="juegos:"] .art{background-size:100% auto;background-repeat:no-repeat;background-position:center}
+/* Juegos: la carátula de Nintendo es cuadrada; el recuadro también, para verla entera sin recortes ni franjas */
+.poster[data-cover^="juegos:"]{aspect-ratio:1/1}
+.poster[data-cover^="juegos:"] .art{background-size:cover;background-position:center}
+[data-href]{cursor:pointer;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.crow:focus-visible,.card:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:10px}

@@ -128,10 +128,10 @@ export function pendingView(groups) {
       const what = it.status === 'empty' ? 'sin descargar'
         : it.status === 'airing' ? 'en emisión'
         : `${fmtN(it.emptyFiles)} sin descargar`;
-      return `<a class="crow" href="#/i/${encodeURIComponent(it.id)}" data-prow>
+      return `<div class="crow" role="link" tabindex="0" data-href="#/i/${encodeURIComponent(it.id)}" data-prow>
         <div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(g.initials)}</span></div>
         <div class="ctext"><b>${esc(it.title)}</b><small>${esc(subline(it))}</small></div>
-        <span class="pill warn">${what}</span></a>`;
+        <span class="pill warn">${what}</span></div>`;
     }).join('')}`).join('') : '<p class="empty">Nada pendiente: todo está completo.</p>';
   return `${bar({ title: 'Pendientes', back: '#/' })}<main>${body}</main>`;
 }
@@ -162,8 +162,9 @@ export function posterHtml(it, o = {}) {
 }
 
 export function cardHtml(it, o = {}) {
-  return `<a class="card" href="#/i/${encodeURIComponent(it.id)}" data-card>
-    ${posterHtml(it, o)}<h3>${esc(it.title)}</h3><div class="sub">${esc(o.withCollection ? `${COLLECTIONS.find((c) => c.key === it.collection)?.name ?? ''} · ${subline(it)}` : subline(it))}</div></a>`;
+  // No es un enlace <a>: así Android no muestra su vista previa de enlace al mantenerlo pulsado.
+  return `<div class="card" role="link" tabindex="0" data-href="#/i/${encodeURIComponent(it.id)}" data-card>
+    ${posterHtml(it, o)}<h3>${esc(it.title)}</h3><div class="sub">${esc(o.withCollection ? `${COLLECTIONS.find((c) => c.key === it.collection)?.name ?? ''} · ${subline(it)}` : subline(it))}</div></div>`;
 }
 
 export function gridHtml(items, o = {}) {
@@ -400,10 +401,10 @@ export function coversView({ rows, filter }) {
   const list = shown.length
     ? shown.map((r) => {
       const g = generatedCover(r.item.title, r.item.kind);
-      return `<a class="crow" href="#/i/${encodeURIComponent(r.item.id)}" data-crow>
+      return `<div class="crow" role="link" tabindex="0" data-href="#/i/${encodeURIComponent(r.item.id)}" data-crow>
         <div class="poster" data-cover="${esc(r.item.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(g.initials)}</span></div>
         <div class="ctext"><b>${esc(r.item.title)}</b><small>${esc(r.collectionName)}</small></div>
-        <span class="pill${isCon(r) ? '' : ' warn'}">${COVER_LABELS[r.state]}</span></a>`;
+        <span class="pill${isCon(r) ? '' : ' warn'}">${COVER_LABELS[r.state]}</span></div>`;
     }).join('')
     : '<p class="empty">Nada en esta lista.</p>';
   return `${bar({ title: 'Carátulas', back: '#/ajustes' })}<main>

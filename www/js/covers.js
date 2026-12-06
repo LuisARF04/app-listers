@@ -93,20 +93,19 @@ const SOURCES = {
     const name = programSearchName(item.title);
     const W = 'https://www.wikidata.org/w/api.php?';
     const found = await req(fetcher, `${W}action=wbsearchentities&search=${q(name)}&language=en&limit=5&format=json&origin=*`);
-    const hits = (found?.search ?? []).filter((h) => titleMatches({ title: name }, { title: h.label }));
-    if (!hits.length) return [];
-    const ent = await req(fetcher, `${W}action=wbgetentities&ids=${hits.map((h) => h.id).join('%7C')}&props=claims&format=json&origin=*`);
+    const hits = (found?.search ?? []).filter((h) => titleMatches({ title: name }, { title: h.label })).slice(0, 2);
+    // Solo los dos datos que hacen falta (logo y web), nunca la ficha entera: mucho menos que descargar.
+    const claim = async (id, p) => (await req(fetcher, `${W}action=wbgetclaims&entity=${id}&property=${p}&format=json&origin=*`))?.claims?.[p]?.[0]?.mainsnak?.datavalue?.value;
     const out = [];
     for (const h of hits) {
-      const c = ent?.entities?.[h.id]?.claims ?? {};
-      const file = (c.P2910 ?? c.P154 ?? [])[0]?.mainsnak?.datavalue?.value;
-      const site = c.P856?.[0]?.mainsnak?.datavalue?.value;
+      const [file, site] = await Promise.all([claim(h.id, 'P154'), claim(h.id, 'P856')]);
+      if (file) out.push({ ref: h.id, title: h.label, year: null, url: `https://commons.wikimedia.org/wiki/Special:FilePath/${q(String(file).replace(/ /g, '_'))}?width=256`, source: 'wikidata' });
       // Sin logo guardado: el icono que la web oficial del programa ofrece para móviles.
-      if (!file && site) { try { out.push({ ref: h.id, title: h.label, year: null, url: `${new URL(site).origin}/apple-touch-icon.png`, source: 'wikidata' }); } catch { /* web mal escrita */ } }
-      if (file) out.push({ ref: h.id, title: h.label, year: null, url: `https://commons.wikimedia.org/wiki/Special:FilePath/${q(file.replace(/ /g, '_'))}?width=256`, source: 'wikidata' });
+      else if (site) { try { out.push({ ref: h.id, title: h.label, year: null, url: `${new URL(site).origin}/apple-touch-icon.png`, source: 'wikidata' }); } catch { /* web mal escrita */ } }
     }
     return out;
   },
+
   async ecured(item, fetcher) {
     const E = 'https://www.ecured.cu/api.php?';
     const s = await req(fetcher, `${E}action=query&list=search&srsearch=${q(item.title)}&srlimit=3&format=json&origin=*`);
@@ -131,29 +130,32 @@ const SOURCES = {
   async puente(item, fetcher) {
     const W = 'https://www.wikidata.org/w/api.php?';
     const s = await req(fetcher, `${W}action=wbsearchentities&search=${q(item.title)}&language=es&uselang=es&type=item&limit=7&format=json&origin=*`);
-    const ids = (s?.search ?? []).map((h) => h.id).filter(Boolean);
-    if (!ids.length) return [];
-    const e = await req(fetcher, `${W}action=wbgetentities&ids=${ids.join('%7C')}&props=claims%7Clabels%7Caliases&languages=es%7Cen&format=json&origin=*`);
-    const out = [];
-    for (const id of ids) {
-      const ent = e?.entities?.[id];
-      const c = ent?.claims ?? {};
-      const imdb = c.P345?.[0]?.mainsnak?.datavalue?.value;
+    // La descripción corta de cada resultado («película de 2012 dirigida por…») ya dice el tipo y el año:
+    // se descartan los que no encajan sin descargar nada más.
+    const kind = item.kind === 'movie' ? /pel[ií]cula|film|cortometraje|\bcorto\b|short|telefilm/i
+      : item.collection === 'animes' ? /anime|serie|series|pel[ií]cula|film/i : /serie|series|telenovela|programa|show|sitcom|anime/i;
+    const hits = (s?.search ?? []).filter((h) => {
+      const d = h.description ?? '';
+      const y = Number(/\b(?:19|20)\d{2}\b/.exec(d)?.[0]) || null;
+      return (!d || kind.test(d)) && yearMatches(item, { year: y }) && titleMatches(item, { title: h.label, alt: [h.match?.text] });
+    }).slice(0, 3);
+    if (!hits.length) return [];
+    const ids = await Promise.all(hits.map(async (h) => (await req(fetcher, `${W}action=wbgetclaims&entity=${h.id}&property=P345&format=json&origin=*`))?.claims?.P345?.[0]?.mainsnak?.datavalue?.value));
+    for (let i = 0; i < hits.length; i++) {
+      const imdb = ids[i];
       if (!/^tt\d+$/.test(imdb ?? '')) continue;
-      const time = (c.P577 ?? c.P580)?.[0]?.mainsnak?.datavalue?.value?.time;
-      const labels = [ent.labels?.es?.value, ent.labels?.en?.value, ...(ent.aliases?.es ?? []).map((a) => a.value), ...(ent.aliases?.en ?? []).map((a) => a.value)].filter(Boolean);
-      const cand = { title: labels[0], alt: labels.slice(1), year: Number(/\d{4}/.exec(time ?? '')?.[0]) || null };
-      if (!titleMatches(item, cand) || !yearMatches(item, cand)) continue;
+      const cand = { title: hits[i].label, alt: [hits[i].match?.text].filter(Boolean), year: Number(/\b(?:19|20)\d{2}\b/.exec(hits[i].description ?? '')?.[0]) || null };
       const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${imdb}.json`);
       const img = (j?.d ?? []).find((d) => d.id === imdb)?.i?.imageUrl ?? j?.d?.[0]?.i?.imageUrl;
-      if (img) { out.push({ ...cand, url: img.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'puente' }); break; }
+      if (img) return [{ ...cand, url: img.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'puente' }];
       if (item.kind === 'series') {
         const t = await req(fetcher, `https://api.tvmaze.com/lookup/shows?imdb=${imdb}`);
-        if (t?.image?.original) { out.push({ ...cand, ref: t.id, url: t.image.original, source: 'puente' }); break; }
+        if (t?.image?.original) return [{ ...cand, ref: t.id, url: t.image.original, source: 'puente' }];
       }
     }
-    return out;
+    return [];
   },
+
   // Juegos de Switch: icono oficial de Nintendo según titledb (índice incluido), por Title ID o por nombre.
   async switch(item, fetcher) {
     const idx = await loadLocal(fetcher, 'data/switch-icons.json');
@@ -234,21 +236,27 @@ SOURCES['wikipedia-es'] = (item, fetcher, limit) => SOURCES.wikipedia(item, fetc
 
 export const SOURCE_NAMES = Object.keys(SOURCES);
 
-export function coverSourcesFor(item) {
+// Niveles de fuentes: dentro de un nivel se pregunta a todas a la vez y gana la primera que acierte;
+// solo si ninguna acierta se pasa al siguiente nivel (las de abajo son de respaldo).
+export function coverTiersFor(item) {
   if (item.kind === 'series') {
-    if (item.collection === 'animes') return ['anilist', 'kitsu', 'shikimori', 'puente', 'wikipedia'];
-    return item.collection === 'novelas' ? ['ecured', 'puente', 'wikipedia-es', 'tvmaze', 'imdb'] : ['puente', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia'];
+    if (item.collection === 'animes') return [['anilist', 'kitsu', 'shikimori'], ['puente'], ['wikipedia']];
+    return item.collection === 'novelas' ? [['ecured', 'puente'], ['wikipedia-es', 'tvmaze', 'imdb']] : [['puente', 'tvmaze', 'imdb'], ['wikipedia-es', 'wikipedia']];
   }
-  if (item.kind === 'movie') return ['puente', 'imdb', 'wikipedia-es', 'wikipedia'];
-  if (item.kind === 'game') return ['switch', 'eshop', 'wikipedia', 'imdb', 'wikipedia-es'];
-  if (item.kind === 'program') return ['iconos', 'wikidata'];
+  if (item.kind === 'movie') return [['puente', 'imdb'], ['wikipedia-es', 'wikipedia']];
+  if (item.kind === 'game') return [['switch'], ['eshop', 'wikipedia', 'imdb'], ['wikipedia-es']];
+  if (item.kind === 'program') return [['iconos'], ['wikidata']];
   return [];
+}
+
+export function coverSourcesFor(item) {
+  return coverTiersFor(item).flat();
 }
 
 export const coverSourceFor = (item) => coverSourcesFor(item)[0] ?? null;
 
 // Solo se acepta un resultado si el nombre y el año cuadran con el título del listado.
-const norm = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+const norm = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^\s*marvel one[- ]?shots?\s*:?\s*/, '')
   .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[,:-]?\s*(season|temporada|series|serie)\s*\d+/g, ' ')
   .replace(/[^a-z0-9]+/g, ' ').trim();
 function nameScore(a, b) {
@@ -293,6 +301,9 @@ export function folderHint(item) {
 // Primero con el nombre de la carpeta; luego con el del archivo (otro idioma); y por último con la carpeta de arriba.
 function attemptsFor(item) {
   const list = [item];
+  // «Marvel One-Shot: Item 47»: los cortos se conocen por su nombre sin el prefijo.
+  const short = String(item.title).replace(/^\s*Marvel One[- ]?Shots?\s*:\s*/i, '');
+  if (short !== item.title && short) list.push({ ...item, title: short, matchTitle: short });
   if (item.altTitle) list.push({ ...item, title: item.altTitle });
   const hint = folderHint(item);
   if (hint) list.push({ ...item, title: `${item.title} ${hint}`, matchTitle: item.title });
@@ -309,38 +320,31 @@ export async function findCoverUrl(item, fetcher, opts = {}) {
   return null;
 }
 
-// Las fuentes se consultan de 3 en 3 a la vez (sin esperar a que responda la anterior), y gana la primera
-// de la lista que dé un resultado válido: tan preciso como en orden, mucho más rápido con conexión lenta.
-const WINDOW = 3;
 async function findCoverUrlFor(item, fetcher, { skip, onResult } = {}) {
-  const chain = coverSourcesFor(item).filter((n) => !skip?.(n));
-  if (!coverSourcesFor(item).length) return null;
-  const started = [];
-  const start = (i) => {
-    if (i >= chain.length || started[i]) return;
-    started[i] = SOURCES[chain[i]](item, fetcher, 1).then((list) => ({ list }), (err) => ({ err }));
-  };
-  for (let i = 0; i < WINDOW; i++) start(i);
+  const tiers = coverTiersFor(item).map((t) => t.filter((n) => !skip?.(n))).filter((t) => t.length);
+  if (!coverTiersFor(item).length) return null;
   let answered = false;
-  for (let i = 0; i < chain.length; i++) {
-    start(i);
-    const name = chain[i];
-    const r = await started[i];
-    start(i + WINDOW);
-    if (r.err) {
-      if (r.err.status === 429) throw r.err;
-      onResult?.(name, 'error', r.err);
-      continue;
+  for (const tier of tiers) {
+    const runs = tier.map((name, i) => SOURCES[name](item, fetcher, 1).then((list) => ({ i, name, list }), (err) => ({ i, name, err })));
+    const open = new Map(runs.map((p, i) => [i, p]));
+    while (open.size) {
+      const r = await Promise.race(open.values());
+      open.delete(r.i);
+      if (r.err) {
+        if (r.err.status === 429) throw r.err;
+        onResult?.(r.name, 'error', r.err);
+        continue;
+      }
+      answered = true;
+      const hit = pick(r.list, item);
+      if (hit) {
+        onResult?.(r.name, 'ok');
+        return hit.ref ? { url: hit.url, source: r.name, ref: hit.ref } : { url: hit.url, source: r.name };
+      }
+      onResult?.(r.name, 'empty');
     }
-    answered = true;
-    const hit = pick(r.list, item);
-    if (hit) {
-      onResult?.(name, 'ok');
-      return hit.ref ? { url: hit.url, source: name, ref: hit.ref } : { url: hit.url, source: name };
-    }
-    onResult?.(name, 'empty');
   }
-  if (!answered && chain.length) throw new Error('sin-fuentes');
+  if (!answered && tiers.length) throw new Error('sin-fuentes');
   return null;
 }
 

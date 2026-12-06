@@ -182,7 +182,7 @@ function itemMenu(it) {
 let pressTimer = null, pressed = false;
 const itemFromCard = (el) => {
   const a = el.closest('[data-card],[data-prow],[data-crow]');
-  const id = a && decodeURIComponent((a.getAttribute('href') ?? '').replace(/^#\/i\//, ''));
+  const id = a && decodeURIComponent((a.dataset.href ?? a.getAttribute('href') ?? '').replace(/^#\/i\//, ''));
   return id ? allItems().find((i) => i.id === id) : null;
 };
 document.addEventListener('pointerdown', (e) => {
@@ -197,6 +197,15 @@ for (const ev of ['pointerup', 'pointercancel', 'pointermove']) {
 }
 document.addEventListener('click', (e) => { if (pressed && itemFromCard(e.target)) { e.preventDefault(); e.stopPropagation(); pressed = false; } }, true);
 document.addEventListener('contextmenu', (e) => { if (itemFromCard(e.target)) e.preventDefault(); });
+// Títulos (tarjetas y filas): se abren con un toque o con Intro, como un enlace.
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-href]');
+  if (el && !e.defaultPrevented) location.hash = el.dataset.href;
+});
+document.addEventListener('keydown', (e) => {
+  const el = e.target.closest?.('[data-href]');
+  if (el && e.key === 'Enter') location.hash = el.dataset.href;
+});
 
 const darkMq = window.matchMedia?.('(prefers-color-scheme: dark)');
 function applyTheme() {
@@ -234,6 +243,11 @@ async function boot() {
       if (c?.source === 'none' || id.startsWith('juegos:') || id.startsWith('programas:')) await store.clearCover(id);
     }
     await store.setFlag('covers-v5');
+  }
+  // covers-v6: búsqueda por niveles, Wikidata ligero y One-Shots sin prefijo: lo que no encontró nada se vuelve a buscar.
+  if (!(await store.getFlag('covers-v6'))) {
+    for (const [id, c] of Object.entries(await store.loadAllCovers())) if (c?.source === 'none') await store.clearCover(id);
+    await store.setFlag('covers-v6');
   }
   await preloadCovers();
   await reloadCollections();

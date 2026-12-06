@@ -96,7 +96,8 @@ test('a source that fails with an error is skipped; the next one answers and onR
   const seen = [];
   const got = await findCoverUrl(it('marvel', 'series', 'Loki'), f, { onResult: (n, s) => seen.push([n, s]) });
   assert.equal(got.source, 'imdb');
-  assert.deepEqual(seen, [['puente', 'empty'], ['tvmaze', 'error'], ['imdb', 'ok']]);
+  assert.deepEqual(seen.find(([n]) => n === 'tvmaze'), ['tvmaze', 'error']);
+  assert.deepEqual(seen.find(([n]) => n === 'imdb'), ['imdb', 'ok']);
 });
 
 test('an HTTP 403 counts as a failing source, not as "nothing found"', async () => {
@@ -390,7 +391,7 @@ test('Wikidata: icono o logo del programa desde Commons, tamaño 256', async () 
   const W = 'https://www.wikidata.org/w/api.php?';
   const f = fake({
     [W + 'action=wbsearchentities&search=Firefox&language=en&limit=5&format=json&origin=*']: res({ search: [{ id: 'Q698', label: 'Firefox' }] }),
-    [W + 'action=wbgetentities&ids=Q698&props=claims&format=json&origin=*']: res({ entities: { Q698: { claims: { P154: [{ mainsnak: { datavalue: { value: 'Firefox logo, 2019.svg' } } }] } } } }),
+    [W + 'action=wbgetclaims&entity=Q698&property=P154&format=json&origin=*']: res({ claims: { P154: [{ mainsnak: { datavalue: { value: 'Firefox logo, 2019.svg' } } }] } }),
   });
   assert.deepEqual(await findCoverUrl(it('programas', 'program', 'Firefox Setup 138.0.1'), f),
     { url: 'https://commons.wikimedia.org/wiki/Special:FilePath/Firefox_logo%2C_2019.svg?width=256', source: 'wikidata', ref: 'Q698' });
@@ -474,18 +475,20 @@ test('candidatos sin año en la fuente lo toman del título si lo trae', async (
 });
 
 const WD = 'https://www.wikidata.org/w/api.php?';
-test('puente: nombre en español → Wikidata → ID de IMDb → carátula exacta', async () => {
+test('puente: nombre en español → Wikidata → ID de IMDb → carátula exacta (pidiendo solo el ID)', async () => {
   const f = fake({
-    [`${WD}action=wbsearchentities&search=Los%20Vengadores&language=es&uselang=es&type=item&limit=7&format=json&origin=*`]: res({ search: [{ id: 'Q1' }, { id: 'Q2' }] }),
-    [`${WD}action=wbgetentities&ids=Q1%7CQ2&props=claims%7Clabels%7Caliases&languages=es%7Cen&format=json&origin=*`]: res({ entities: {
-      Q1: { labels: { es: { value: 'Los Vengadores' } }, claims: { P345: [{ mainsnak: { datavalue: { value: 'tt0054518' } } }], P577: [{ mainsnak: { datavalue: { value: { time: '+1961-10-04T00:00:00Z' } } } }] } },
-      Q2: { labels: { es: { value: 'Los Vengadores' }, en: { value: 'The Avengers' } }, claims: { P345: [{ mainsnak: { datavalue: { value: 'tt0848228' } } }], P577: [{ mainsnak: { datavalue: { value: { time: '+2012-04-11T00:00:00Z' } } } }] } },
-    } }),
+    [`${WD}action=wbsearchentities&search=Los%20Vengadores&language=es&uselang=es&type=item&limit=7&format=json&origin=*`]: res({ search: [
+      { id: 'Q1', label: 'Los Vengadores', description: 'serie de televisión británica de 1961' },
+      { id: 'Q3', label: 'Los Vengadores', description: 'grupo de superhéroes de Marvel Comics' },
+      { id: 'Q2', label: 'Los Vengadores', description: 'película de 2012 dirigida por Joss Whedon' }] }),
+    [`${WD}action=wbgetclaims&entity=Q2&property=P345&format=json&origin=*`]: res({ claims: { P345: [{ mainsnak: { datavalue: { value: 'tt0848228' } } }] } }),
     'https://v3.sg.media-imdb.com/suggestion/x/tt0848228.json': res({ d: [{ id: 'tt0848228', l: 'The Avengers', y: 2012, i: { imageUrl: 'https://m/AV._V1_.jpg' } }] }),
   });
   assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Los Vengadores', 2012), f), { url: 'https://m/AV._V1_QL80_UX500_.jpg', source: 'puente' });
-  assert.ok(!f.calls.includes('https://v3.sg.media-imdb.com/suggestion/x/tt0054518.json'), 'la de 1961 se descarta por el año');
+  assert.ok(!f.calls.some((u) => u.includes('entity=Q1') || u.includes('entity=Q3')), 'la serie de 1961 y el grupo de cómics se descartan por la descripción');
+  assert.ok(!f.calls.some((u) => u.includes('wbgetentities')), 'nunca se descarga la ficha entera');
 });
+
 
 test('IMDb: los cortometrajes (One-Shots de Marvel) también son películas', async () => {
   const f = fake({ 'https://v3.sg.media-imdb.com/suggestion/x/Marvel%20One-Shot%3A%20The%20Consultant%202011.json': res({ d: [
@@ -538,7 +541,24 @@ test('programas: sin logo en Wikidata, el icono de su web oficial', async () => 
   const W = 'https://www.wikidata.org/w/api.php?';
   const f = fake({
     [W + 'action=wbsearchentities&search=PotPlayer&language=en&limit=5&format=json&origin=*']: res({ search: [{ id: 'Q9', label: 'PotPlayer' }] }),
-    [W + 'action=wbgetentities&ids=Q9&props=claims&format=json&origin=*']: res({ entities: { Q9: { claims: { P856: [{ mainsnak: { datavalue: { value: 'https://potplayer.daum.net/es/' } } }] } } } }),
+    [W + 'action=wbgetclaims&entity=Q9&property=P856&format=json&origin=*']: res({ claims: { P856: [{ mainsnak: { datavalue: { value: 'https://potplayer.daum.net/es/' } } }] } }),
   });
   assert.equal((await findCoverUrl(it('programas', 'program', 'PotPlayerSetup64'), f)).url, 'https://potplayer.daum.net/apple-touch-icon.png');
+});
+
+test('One-Shots de Marvel: también se buscan sin el prefijo «Marvel One-Shot:»', async () => {
+  const f = fake({ [WIKI + 'Item_47_(2012_film)']: res(null, 404), [WIKI + 'Item_47']: res({ title: 'Item 47', description: '2012 short film', originalimage: { source: 'I47' } }) });
+  assert.equal((await findCoverUrl(it('marvel', 'movie', 'Marvel One-Shot: Item 47', 2012), f)).url, 'I47');
+});
+
+test('carreras: dentro de un mismo nivel gana el primero que acierta, sin esperar al lento', async () => {
+  let slowDone = false;
+  const f = async (url) => {
+    if (url.includes('wikidata')) { await new Promise((r) => setTimeout(r, 60)); slowDone = true; return res({ search: [] }); }
+    if (url.includes('media-imdb')) return res({ d: [{ l: 'Coco', y: 2017, qid: 'movie', i: { imageUrl: 'https://m/C._V1_.jpg' } }] });
+    return res(null, 404);
+  };
+  const got = await findCoverUrl(it('peliculas', 'movie', 'Coco', 2017), f);
+  assert.equal(got.source, 'imdb');
+  assert.equal(slowDone, false, 'no esperó a Wikidata');
 });
