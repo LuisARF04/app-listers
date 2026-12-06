@@ -217,9 +217,18 @@ function dedupe(items) {
 }
 
 // Sube cuando cambia lo que se calcula de cada título: los listados guardados se reconstruyen.
-export const CATALOG_VERSION = 3;
+export const CATALOG_VERSION = 4;
+
+// Las carpetas de tráilers no forman parte del título (ni son temporadas).
+function pruneTrailers(dir) {
+  for (const [name, d] of [...dir.dirs]) {
+    if (/^\s*trailers?\b/i.test(name)) dir.dirs.delete(name);
+    else pruneTrailers(d);
+  }
+}
 
 export function buildCatalog(root, collection) {
+  pruneTrailers(root);
   const items = [];
 
   if (collection === 'animes' || collection === 'novelas') {
@@ -244,7 +253,9 @@ export function buildCatalog(root, collection) {
     }
   } else if (collection === 'juegos') {
     for (const [name, dir] of root.dirs) {
-      items.push(baseItem(collection, 'game', name, dir, { details: gameDetails(dir) }));
+      // Title ID del juego base (lo trae el nombre del archivo .nsp): sirve para su icono oficial.
+      const titleId = allFiles(dir).map((f) => parseNsp(f.name)).find((p) => p.titleId && p.kind === 'base')?.titleId;
+      items.push(baseItem(collection, 'game', name, dir, { details: gameDetails(dir), ...(titleId ? { titleId } : {}) }));
     }
   } else if (collection === 'programas') {
     for (const [name, dir] of root.dirs) {
@@ -301,10 +312,8 @@ function mergeSeries(items) {
     target.airing = target.airing || it.airing;
     const ys = [target.year, it.year, ...String(target.years ?? '').split('-'), ...String(it.years ?? '').split('-')].map(Number).filter(Boolean);
     if (ys.length) { const lo = Math.min(...ys), hi = Math.max(...ys); target.years = lo === hi ? String(lo) : `${lo}-${hi}`; }
-    target.media = {
-      qualities: [...new Set([...target.media.qualities, ...it.media.qualities])],
-      audio: [...new Set([...target.media.audio, ...it.media.audio])],
-    };
+    target.media = Object.fromEntries(Object.keys(target.media).map((k) => [k, Array.isArray(target.media[k])
+      ? [...new Set([...target.media[k], ...(it.media[k] ?? [])])] : target.media[k] || it.media[k]]));
     const st = statusOf(target.files, target.emptyFiles);
     target.status = target.airing && st !== 'empty' ? 'airing' : st;
   }
@@ -330,11 +339,25 @@ function groupLabel(raw) {
   if (!extra.length) return c.title;
   return /^\d{4}(-\d{4})?$/.test(extra[0]) ? `${c.title} ${extra[0]}` : extra[0];
 }
+// Orden dentro de una saga: el número que lleva delante la carpeta («02. Shrek 2») o, si no tiene, el año.
+const orderPrefix = (raw) => { const m = /^\s*(\d+(?:\.\d+)?)\s*[.\-_)]/.exec(raw); return m ? Number(m[1]) : null; };
+function sortSaga(list) {
+  return list.sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || (a.year ?? 1e9) - (b.year ?? 1e9) || a.title.localeCompare(b.title, 'es'));
+}
+// Años que cubre una carpeta de grupo («Películas [HD] [1955-2025]» → 1955-2025).
+function groupYears(raw) {
+  const m = /\[((?:19|20)\d{2})(?:-((?:19|20)\d{2}))?\]/.exec(raw);
+  return m ? [Number(m[1]), Number(m[2] ?? m[1])] : null;
+}
+
 function moviesOf(root, collection) {
   const items = [];
+  const ranges = [];
   const videosIn = (d) => d.files.filter((f) => VIDEO.test(f.name));
   for (const [gName, gDir] of root.dirs) {
     const group = groupLabel(gName);
+    const yr = groupYears(gName);
+    if (yr) ranges.push([group, ...yr]);
     for (const [name, dir] of gDir.dirs) {
       const subWithVideo = [...dir.dirs].filter(([, d]) => videosIn(d).length || [...d.dirs.values()].some((x) => videosIn(x).length));
       const direct = videosIn(dir);
@@ -342,14 +365,21 @@ function moviesOf(root, collection) {
       if (subWithVideo.length >= 2 || isSagaOfFiles) {
         const saga = cleanTitle(name).title;
         const path = [group, saga];
-        for (const [mName, mDir] of dir.dirs) items.push({ ...baseItem(collection, 'movie', movieName(mName), mDir), group, path });
-        for (const f of direct) items.push(movieFromFile(collection, f, path));
+        const sagaItems = [];
+        for (const [mName, mDir] of dir.dirs) sagaItems.push({ ...baseItem(collection, 'movie', movieName(mName), mDir), group, path, order: orderPrefix(mName) });
+        for (const f of direct) sagaItems.push(movieFromFile(collection, f, path));
+        items.push(...sortSaga(sagaItems));
       } else {
         items.push({ ...baseItem(collection, 'movie', movieName(name), dir), group, path: [group] });
       }
     }
     for (const f of videosIn(gDir)) items.push(movieFromFile(collection, f, [group]));
   }
-  for (const f of root.files.filter((x) => VIDEO.test(x.name))) items.push(movieFromFile(collection, f, ['Otras películas']));
+  // Películas sueltas (sin carpeta): a la carpeta cuyo rango de años las incluye; solo sin año quedan aparte.
+  for (const f of root.files.filter((x) => VIDEO.test(x.name))) {
+    const it = movieFromFile(collection, f, ['Otras películas']);
+    const g = it.year && ranges.find(([, lo, hi]) => it.year >= lo && it.year <= hi);
+    items.push(g ? { ...it, group: g[0], path: [g[0]] } : it);
+  }
   return items;
 }

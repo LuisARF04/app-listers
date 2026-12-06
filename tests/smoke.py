@@ -61,6 +61,41 @@ try:
             check(page.locator("[data-folder]").count() == 5, "Marvel muestra sus 5 subcarpetas")
             page.screenshot(path=str(SHOTS / f"{theme}-carpetas.png"))
             if theme == "dark":
+                # Inicio en orden alfabético
+                page.goto(f"http://localhost:{PORT}/index.html#/")
+                page.wait_for_selector("[data-tile]")
+                names = [t.split("\n")[0] for t in page.locator("[data-tile] .hname").all_inner_texts()]
+                check(names == sorted(names, key=lambda x: x.lower().replace("í", "i")), f"colecciones en orden alfabético ({names})")
+                # Mantener pulsado: mover y eliminar
+                page.goto(f"http://localhost:{PORT}/index.html#/c/peliculas/f/Sagas/Shrek")
+                page.wait_for_selector("[data-card]")
+                n0 = page.locator("[data-card]").count()
+                card = page.locator("[data-card]").first
+                box = card.bounding_box()
+                page.mouse.move(box["x"] + 20, box["y"] + 20); page.mouse.down(); page.wait_for_timeout(800); page.mouse.up()
+                page.wait_for_selector("#action-sheet [data-act='delete']")
+                check("/Shrek" in page.url, "mantener pulsado no abre la ficha")
+                page.click("#action-sheet [data-act='delete']")
+                page.wait_for_selector("#action-sheet [data-ok='1']")
+                page.click("#action-sheet [data-ok='1']")
+                page.wait_for_timeout(300)
+                check(page.locator("[data-card]").count() == n0 - 1, "eliminar (con confirmación) lo quita de la carpeta")
+                card = page.locator("[data-card]").first
+                title = card.locator("h3").inner_text()
+                box = card.bounding_box()
+                page.mouse.move(box["x"] + 20, box["y"] + 20); page.mouse.down(); page.wait_for_timeout(800); page.mouse.up()
+                page.click("#action-sheet [data-act='move']")
+                page.click("#action-sheet [data-path]:has-text('Películas 2026')")
+                page.wait_for_timeout(300)
+                page.goto(f"http://localhost:{PORT}/index.html#/c/peliculas/f/Pel%C3%ADculas%202026")
+                page.wait_for_selector("[data-card]")
+                check(page.locator("[data-card] h3", has_text=title).count() == 1, f"«{title}» movido a Películas 2026")
+                page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
+                page.click("#restore-removed")
+                page.wait_for_timeout(300)
+                page.goto(f"http://localhost:{PORT}/index.html#/c/peliculas/f/Sagas/Shrek")
+                page.wait_for_selector("[data-card]")
+                check(page.locator("[data-card]").count() == n0 - 1, "restaurar devuelve el eliminado (el movido sigue en su nueva carpeta)")
                 # Atrás: entrar en una película, «‹» de la app y después atrás del navegador/teléfono
                 page.goto(f"http://localhost:{PORT}/index.html#/")
                 page.wait_for_selector("[data-tile]")

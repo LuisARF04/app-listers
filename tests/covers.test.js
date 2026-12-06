@@ -25,18 +25,19 @@ const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
 const wikiHit = (src) => res({ originalimage: { source: src } });
 
 test('coverSourcesFor lists the fallback chain per kind', () => {
-  assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'shikimori', 'jikan', 'justwatch', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['tvmaze', 'imdb', 'justwatch', 'wikipedia', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['ecured', 'wikipedia-es', 'tvmaze', 'imdb', 'justwatch', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['imdb', 'justwatch', 'wikipedia', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['imdb', 'justwatch', 'wikipedia', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('series', 'series', 'A')), ['tvmaze', 'imdb', 'justwatch', 'wikipedia', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['wikipedia', 'imdb', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['wikidata']);
+  assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'shikimori', 'puente', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['puente', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('series', 'series', 'A')), ['puente', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['ecured', 'puente', 'wikipedia-es', 'tvmaze', 'imdb']);
+  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['switch', 'eshop', 'wikipedia', 'imdb', 'wikipedia-es']);
+  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['iconos', 'wikidata']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);
   assert.equal(coverSourceFor(it('animes', 'series', 'A')), 'anilist');
   assert.equal(coverSourceFor(it('juegos', 'tool', 'A')), null);
 });
+
 
 test('AniList: POST GraphQL, extraLarge cover', async () => {
   const f = fake({ 'https://graphql.anilist.co': res({ data: { Page: { media: [{ title: { romaji: 'Black Clover', english: null }, startDate: { year: 2017 }, coverImage: { extraLarge: 'X', large: 'L' } }] } } }) });
@@ -54,14 +55,7 @@ test('Kitsu: poster large, falls to it when AniList has nothing', async () => {
   assert.deepEqual(await findCoverUrl(it('animes', 'series', 'Naruto'), f), { url: 'K', source: 'kitsu' });
 });
 
-test('Jikan still works as third option', async () => {
-  const f = fake({
-    'https://graphql.anilist.co': res({ data: { Page: { media: [] } } }),
-    'https://kitsu.io/api/edge/anime?filter[text]=Naruto&page[limit]=5': res({ data: [] }),
-    'https://api.jikan.moe/v4/anime?q=Naruto&limit=5': res({ data: [{ title: 'Naruto', aired: { prop: { from: { year: 2002 } } }, images: { jpg: { large_image_url: 'J' } } }] }),
-  });
-  assert.deepEqual(await findCoverUrl(it('animes', 'series', 'Naruto'), f), { url: 'J', source: 'jikan' });
-});
+
 
 test('TVMaze first for series', async () => {
   const f = fake({ 'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki', premiered: '2021-06-09', image: { original: 'U2' } } }]) });
@@ -74,11 +68,11 @@ test('TVMaze first for series', async () => {
 
 test('Wikipedia movie tries titles in order and stops at the first hit', async () => {
   const f = fake({
-    'https://itunes.apple.com/search?term=Iron-Man&media=movie&entity=movie&limit=5': res({ results: [] }),
     [WIKI + 'Iron_Man_(film)']: wikiHit('U3'),
   });
   assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Iron-Man', 2008), f), { url: 'U3', source: 'wikipedia' });
-  assert.deepEqual(f.calls.slice(2), [WIKI + 'Iron_Man_(2008_film)', WIKI + 'Iron_Man_(film)']);
+  const wiki = f.calls.filter((u) => u.startsWith(WIKI));
+  assert.deepEqual(wiki, [WIKI + 'Iron_Man_(2008_film)', WIKI + 'Iron_Man_(film)']);
 });
 
 test('Wikipedia game uses the video game article', async () => {
@@ -97,19 +91,19 @@ test('Wikipedia falls back to a title search when the direct names miss', async 
 test('a source that fails with an error is skipped; the next one answers and onResult reports both', async () => {
   const f = fake({
     'https://api.tvmaze.com/search/shows?q=Loki': () => { throw new Error('net'); },
-    'https://apis.justwatch.com/graphql': res({ data: { popularTitles: { edges: [{ node: { content: { title: 'Loki', originalReleaseYear: null, posterUrl: '/poster/9/s718/loki.jpg' } } }] } } }),
+    'https://v3.sg.media-imdb.com/suggestion/x/Loki.json': res({ d: [{ l: 'Loki', qid: 'tvSeries', i: { imageUrl: 'https://m/L._V1_.jpg' } }] }),
   });
   const seen = [];
   const got = await findCoverUrl(it('marvel', 'series', 'Loki'), f, { onResult: (n, s) => seen.push([n, s]) });
-  assert.equal(got.source, 'justwatch');
-  assert.deepEqual(seen, [['tvmaze', 'error'], ['imdb', 'empty'], ['justwatch', 'ok']]);
+  assert.equal(got.source, 'imdb');
+  assert.deepEqual(seen, [['puente', 'empty'], ['tvmaze', 'error'], ['imdb', 'ok']]);
 });
 
 test('an HTTP 403 counts as a failing source, not as "nothing found"', async () => {
-  const f = fake({ 'https://api.tvmaze.com/search/shows?q=A': res(null, 403), 'https://itunes.apple.com/search?term=A&media=tvShow&entity=tvSeason&limit=5': res({ results: [] }), [WIKI + 'A_(TV_series)']: res(null, 404), [WIKI + 'A']: res(null, 404) });
+  const f = fake({ 'https://api.tvmaze.com/search/shows?q=A': res(null, 403) });
   const seen = [];
   assert.equal(await findCoverUrl(it('dc', 'series', 'A'), f, { onResult: (n, s) => seen.push([n, s]) }), null);
-  assert.equal(seen[0][1], 'error');
+  assert.deepEqual(seen.find(([n]) => n === 'tvmaze'), ['tvmaze', 'error']);
 });
 
 test('every source failing throws sin-fuentes; skip() leaves a source untouched', async () => {
@@ -129,10 +123,10 @@ test('tools never call the network', async () => {
 test('searchCandidates merges the matches of every source', async () => {
   const f = fake({
     'https://api.tvmaze.com/search/shows?q=Loki': res([{ show: { name: 'Loki', premiered: '2021-06-09', image: { original: 'A' } } }]),
-    'https://apis.justwatch.com/graphql': res({ data: { popularTitles: { edges: [{ node: { content: { title: 'Loki', originalReleaseYear: 2021, posterUrl: '/poster/9/s718/loki.jpg' } } }] } } }),
+    'https://v3.sg.media-imdb.com/suggestion/x/Loki.json': res({ d: [{ l: 'Loki', y: 2021, qid: 'tvSeries', i: { imageUrl: 'https://m/L._V1_.jpg' } }] }),
   });
   const c = await searchCandidates(it('marvel', 'series', 'Loki'), f);
-  assert.deepEqual(c.map((x) => x.source), ['tvmaze', 'justwatch']);
+  assert.deepEqual(c.map((x) => x.source), ['tvmaze', 'imdb']);
   assert.deepEqual(c[0], { title: 'Loki', year: 2021, url: 'A', source: 'tvmaze' });
 });
 
@@ -155,7 +149,7 @@ test('testSources reports each source as ok or failing', async () => {
   const by = Object.fromEntries(out.map((r) => [r.source, r.ok]));
   assert.equal(by.tvmaze, true);
   assert.equal(by.kitsu, false);
-  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'jikan', 'shikimori', 'imdb', 'wikidata', 'ecured', 'justwatch', 'tvmaze', 'wikipedia', 'wikipedia-es']);
+  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'shikimori', 'imdb', 'wikidata', 'ecured', 'puente', 'switch', 'eshop', 'iconos', 'tvmaze', 'wikipedia', 'wikipedia-es']);
 });
 
 const opts = (fetcher, store, extra = {}) => ({ fetcher, store, intervalMs: 0, retryMs: 0, imageLoader: async (u) => `BLOB(${u})`, ...extra });
@@ -256,7 +250,7 @@ test('concurrency processes several titles at once and still finishes them all',
   const q = createCoverQueue(opts(f, store, { concurrency: 3 }));
   q.enqueue(names.map((n) => it('marvel', 'series', n)));
   await q.idle();
-  assert.ok(peak >= 2 && peak <= 3, `peak ${peak}`);
+  assert.ok(peak >= 3, `peak ${peak}: varios títulos y fuentes a la vez`);
   for (const n of names) assert.equal((await store.getCover(`marvel:${n}:`)).source, 'tvmaze');
 });
 
@@ -285,7 +279,7 @@ const WIKI_ES = 'https://es.wikipedia.org/api/rest_v1/page/summary/';
 test('novelas cubanas: Wikipedia en español primero, con el nombre de telenovela cubana', async () => {
   const f = fake({ [WIKI_ES + 'Tierra_Brava_(telenovela_cubana)']: wikiHit('ES1') });
   assert.deepEqual(await findCoverUrl(it('novelas', 'series', 'Tierra Brava'), f), { url: 'ES1', source: 'wikipedia-es' });
-  assert.equal(f.calls[1], WIKI_ES + 'Tierra_Brava_(telenovela_cubana)', 'tras EcuRed');
+  assert.ok(f.calls.filter((u) => u.startsWith(WIKI_ES))[0] === WIKI_ES + 'Tierra_Brava_(telenovela_cubana)', 'primero el nombre de telenovela cubana');
 });
 
 test('foto de temporada: TVMaze entrega la imagen de cada temporada en una sola petición', async () => {
@@ -348,9 +342,9 @@ test('IMDb: película filtra por tipo y prefiere el año; imagen reducida a 500p
 test('año: una película de otro año no se acepta y se pasa a la siguiente fuente', async () => {
   const f = fake({
     'https://v3.sg.media-imdb.com/suggestion/x/Dune%202021.json': res({ d: [{ l: 'Dune', y: 1984, qid: 'movie', i: { imageUrl: 'https://m/OLD._V1_.jpg' } }] }),
-    'https://apis.justwatch.com/graphql': res({ data: { popularTitles: { edges: [{ node: { content: { title: 'Dune', originalReleaseYear: 2021, posterUrl: '/poster/2/s718/dune.jpg' } } }] } } }),
+    [WIKI + 'Dune_(2021_film)']: res({ title: 'Dune (2021 film)', originalimage: { source: 'D21' } }),
   });
-  assert.deepEqual(await findCoverUrl(it('dc', 'movie', 'Dune', 2021), f), { url: 'https://images.justwatch.com/poster/2/s718/dune.jpg', source: 'justwatch' });
+  assert.deepEqual(await findCoverUrl(it('dc', 'movie', 'Dune', 2021), f), { url: 'D21', source: 'wikipedia' });
 });
 
 test('año: una temporada posterior acepta la serie que empezó antes, no una que empezó después', async () => {
@@ -369,8 +363,9 @@ test('título: un resultado con otro nombre no se acepta', async () => {
 test('Wikipedia se identifica con Api-User-Agent (sin eso Wikimedia rechaza)', async () => {
   const f = fake({ [WIKI + 'Hades_(video_game)']: wikiHit('W') });
   await findCoverUrl(it('juegos', 'game', 'Hades'), f);
-  assert.equal(f.calls[0], WIKI + 'Hades_(video_game)');
-  assert.match(f.opts[0]?.headers?.['Api-User-Agent'] ?? '', /Lister/);
+  const i = f.calls.indexOf(WIKI + 'Hades_(video_game)');
+  assert.ok(i >= 0);
+  assert.match(f.opts[i]?.headers?.['Api-User-Agent'] ?? '', /Lister/);
 });
 
 test('IMDb también sirve para juegos (videoGame)', async () => {
@@ -435,17 +430,7 @@ test('si no hay resultado con el nombre de la carpeta, prueba con el nombre del 
 });
 
 const JW = 'https://apis.justwatch.com/graphql';
-test('JustWatch: póster con su año y el tipo correcto (película o serie)', async () => {
-  const f = fake({ [JW]: (o) => {
-    const v = JSON.parse(o.body).variables;
-    assert.equal(v.filter.searchQuery, 'Coco');
-    assert.deepEqual(v.filter.objectTypes, ['MOVIE']);
-    return res({ data: { popularTitles: { edges: [
-      { node: { objectType: 'MOVIE', content: { title: 'Coco', originalReleaseYear: 2017, posterUrl: '/poster/1/s718/coco.jpg' } } }] } } });
-  } });
-  const c = await searchCandidates(it('peliculas', 'movie', 'Coco', 2017), f);
-  assert.deepEqual(c.find((x) => x.source === 'justwatch'), { title: 'Coco', year: 2017, url: 'https://images.justwatch.com/poster/1/s718/coco.jpg', source: 'justwatch' });
-});
+
 
 test('Wikipedia: el año de los resultados sale de su descripción', async () => {
   const f = fake({ [WIKI + 'Iron_Man_(2008_film)']: res({ title: 'Iron Man (2008 film)', description: '2008 film by Jon Favreau', originalimage: { source: 'W' } }) });
@@ -486,4 +471,74 @@ test('candidatos sin año en la fuente lo toman del título si lo trae', async (
   const f = fake({ [WIKI + 'Logan_(2017_film)']: res({ title: 'Logan (2017 film)', description: 'American superhero film', originalimage: { source: 'W' } }) });
   const c = await searchCandidates(it('marvel', 'movie', 'Logan', 2017), f);
   assert.equal(c.find((x) => x.source === 'wikipedia').year, 2017);
+});
+
+const WD = 'https://www.wikidata.org/w/api.php?';
+test('puente: nombre en español → Wikidata → ID de IMDb → carátula exacta', async () => {
+  const f = fake({
+    [`${WD}action=wbsearchentities&search=Los%20Vengadores&language=es&uselang=es&type=item&limit=7&format=json&origin=*`]: res({ search: [{ id: 'Q1' }, { id: 'Q2' }] }),
+    [`${WD}action=wbgetentities&ids=Q1%7CQ2&props=claims%7Clabels%7Caliases&languages=es%7Cen&format=json&origin=*`]: res({ entities: {
+      Q1: { labels: { es: { value: 'Los Vengadores' } }, claims: { P345: [{ mainsnak: { datavalue: { value: 'tt0054518' } } }], P577: [{ mainsnak: { datavalue: { value: { time: '+1961-10-04T00:00:00Z' } } } }] } },
+      Q2: { labels: { es: { value: 'Los Vengadores' }, en: { value: 'The Avengers' } }, claims: { P345: [{ mainsnak: { datavalue: { value: 'tt0848228' } } }], P577: [{ mainsnak: { datavalue: { value: { time: '+2012-04-11T00:00:00Z' } } } }] } },
+    } }),
+    'https://v3.sg.media-imdb.com/suggestion/x/tt0848228.json': res({ d: [{ id: 'tt0848228', l: 'The Avengers', y: 2012, i: { imageUrl: 'https://m/AV._V1_.jpg' } }] }),
+  });
+  assert.deepEqual(await findCoverUrl(it('marvel', 'movie', 'Los Vengadores', 2012), f), { url: 'https://m/AV._V1_QL80_UX500_.jpg', source: 'puente' });
+  assert.ok(!f.calls.includes('https://v3.sg.media-imdb.com/suggestion/x/tt0054518.json'), 'la de 1961 se descarta por el año');
+});
+
+test('IMDb: los cortometrajes (One-Shots de Marvel) también son películas', async () => {
+  const f = fake({ 'https://v3.sg.media-imdb.com/suggestion/x/Marvel%20One-Shot%3A%20The%20Consultant%202011.json': res({ d: [
+    { l: 'Marvel One-Shot: The Consultant', y: 2011, qid: 'short', i: { imageUrl: 'https://m/C._V1_.jpg' } }] }) });
+  assert.equal((await findCoverUrl(it('marvel', 'movie', 'Marvel One-Shot: The Consultant', 2011), f)).source, 'imdb');
+});
+
+test('las fuentes se consultan a la vez: la segunda empieza sin esperar a la primera', async () => {
+  const started = [];
+  let firstDone = false;
+  const f = async (url) => {
+    started.push([url.includes('wikidata') ? 'puente' : url.includes('imdb') ? 'imdb' : 'otra', firstDone]);
+    if (url.includes('wikidata')) { await new Promise((r) => setTimeout(r, 40)); firstDone = true; return res({ search: [] }); }
+    return res(null, 404);
+  };
+  await findCoverUrl(it('peliculas', 'movie', 'Coco', 2017), f);
+  const imdb = started.find(([n]) => n === 'imdb');
+  assert.equal(imdb[1], false, 'IMDb arrancó antes de que terminara Wikidata');
+});
+
+const SW = { '0100152000022000': ['Mario Kart™ 8 Deluxe', 'mk8', 2017], '0100AAA000000000': ['Red Dead Redemption', 'rdr', 2023], '0100BBB000000000': ['Red Dead Redemption 2 Bundle', 'rdr2', 2024] };
+test('Switch: icono oficial por el Title ID del archivo', async () => {
+  const f = fake({ 'data/switch-icons.json': res(SW) });
+  const mk = { ...it('juegos', 'game', 'Mario Kart 8 Deluxe'), titleId: '0100152000022000' };
+  assert.deepEqual(await findCoverUrl(mk, f), { url: 'https://img-eshop.cdn.nintendo.net/i/mk8.jpg', source: 'switch' });
+});
+
+test('Switch: sin Title ID busca por nombre y prefiere el exacto', async () => {
+  const f = fake({ 'data/switch-icons.json': res(SW) });
+  assert.equal((await findCoverUrl(it('juegos', 'game', 'Red Dead Redemption'), f)).url, 'https://img-eshop.cdn.nintendo.net/i/rdr.jpg');
+});
+
+test('eShop de Nintendo (Europa): busca con nombre en español', async () => {
+  const f = fake({ 'https://searching.nintendo-europe.com/es/select?q=Pokemon%20Espada&fq=type%3AGAME&rows=5&wt=json': res({ response: { docs: [
+    { title: 'Pokémon Espada', dates_released_dts: ['2019-11-15T00:00:00Z'], image_url_sq_s: 'https://fs/poke.jpg' }] } }) });
+  const c = await searchCandidates(it('juegos', 'game', 'Pokemon Espada'), f);
+  assert.deepEqual(c.find((x) => x.source === 'eshop'), { title: 'Pokémon Espada', year: 2019, url: 'https://fs/poke.jpg', source: 'eshop' });
+});
+
+test('programas: icono a color de dashboard-icons (jsDelivr) por el nombre limpio', async () => {
+  const f = fake({ 'data/icon-slugs.json': res(['firefox', 'github', 'visual-studio-code', 'nodejs']) });
+  const J = 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/';
+  assert.equal((await findCoverUrl(it('programas', 'program', 'Firefox Setup 138.0.1'), f)).url, `${J}firefox.png`);
+  assert.equal((await findCoverUrl(it('programas', 'program', 'GitHubDesktopSetup-x64'), f)).url, `${J}github.png`);
+  assert.equal((await findCoverUrl(it('programas', 'program', 'VS Code Setup 1.109.0'), f)).url, `${J}visual-studio-code.png`);
+  assert.equal((await findCoverUrl(it('programas', 'program', 'node-v24.16.0-x64'), f)).url, `${J}nodejs.png`);
+});
+
+test('programas: sin logo en Wikidata, el icono de su web oficial', async () => {
+  const W = 'https://www.wikidata.org/w/api.php?';
+  const f = fake({
+    [W + 'action=wbsearchentities&search=PotPlayer&language=en&limit=5&format=json&origin=*']: res({ search: [{ id: 'Q9', label: 'PotPlayer' }] }),
+    [W + 'action=wbgetentities&ids=Q9&props=claims&format=json&origin=*']: res({ entities: { Q9: { claims: { P856: [{ mainsnak: { datavalue: { value: 'https://potplayer.daum.net/es/' } } }] } } } }),
+  });
+  assert.equal((await findCoverUrl(it('programas', 'program', 'PotPlayerSetup64'), f)).url, 'https://potplayer.daum.net/apple-touch-icon.png');
 });

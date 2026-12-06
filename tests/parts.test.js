@@ -67,7 +67,11 @@ test('películas: carpetas, sagas (con subcarpetas o archivos) y sueltas en «Ot
     '   Aladdin El Retorno de Jafar (1994) 1080p.mkv     10',
     '   Aladdin y el Rey de los Ladrones (1996) 1080p.mkv     10',
   ]);
-  const b = lst(['Interestelar (2014) IMAX BDRip x265 1080p Latino WWW.GDRIVELatinoHD.NET.mkv     10']);
+  const b = lst([
+    'Interestelar (2014) IMAX BDRip x265 1080p Latino WWW.GDRIVELatinoHD.NET.mkv     10',
+    'Mother Mary (2026) AMZN WEB-DL 1080p.mkv     10',
+    'Sin Fecha WEB-DL 1080p.mkv     10',
+  ]);
   const items = build([a, b], 'peliculas');
   const by = Object.fromEntries(items.map((i) => [i.title, i]));
   assert.ok(items.every((i) => i.kind === 'movie'), 'todo son películas');
@@ -79,7 +83,9 @@ test('películas: carpetas, sagas (con subcarpetas o archivos) y sueltas en «Ot
   assert.deepEqual(by['The Dark Knight'].path, ['Sagas', 'Batman: The Dark Night']);
   assert.deepEqual(by['Aladdin El Retorno de Jafar'].path, ['Sagas', 'Aladdin']);
   assert.equal(by['Aladdin El Retorno de Jafar'].year, 1994);
-  assert.deepEqual(by.Interestelar.path, ['Otras películas']);
+  assert.deepEqual(by.Interestelar.path, ['Películas 1955-2025'], 'las sueltas van a la carpeta de su año');
+  assert.deepEqual(by['Mother Mary'].path, ['Películas 2026']);
+  assert.deepEqual(by['Sin Fecha'].path, ['Otras películas'], 'solo sin año queda aparte');
   assert.equal(by.Interestelar.year, 2014);
 });
 
@@ -96,4 +102,31 @@ test('carpetas sin vídeos (p. ej. subtítulos) no son temporadas', () => {
     'BATB [2012-2016] [HD]\\BATB [Temporada 3] [2014] [HD]\\SUBS\\episode 1\\', '   batb s03e01.srt     1',
   ]);
   assert.deepEqual(build([t], 'series')[0].seasons.map((s) => s.number), [3]);
+});
+
+test('sagas: en orden por el número delante o, si no hay, por año', () => {
+  const t = lst([
+    'Películas [HD] [Sagas]\\Aladdin [1992-1996] [HD]\\',
+    '   Aladdin y el Rey de los Ladrones (1996) 1080p.mkv     10',
+    '   Aladdin (1992) 1080p Latino.mkv     10',
+    '   Aladdin El Retorno de Jafar (1994) 1080p.mkv     10',
+    'Películas [HD] [Sagas]\\Shrek [2001-2010] [HD]\\02. Shrek 2 [2004] [HD]\\', '   s2.mkv     10',
+    'Películas [HD] [Sagas]\\Shrek [2001-2010] [HD]\\01. Shrek [2001] [HD]\\', '   s1.mkv     10',
+    'Películas [HD] [Sagas]\\Shrek [2001-2010] [HD]\\10. Shrek Felices Para Siempre [2010] [HD]\\', '   s4.mkv     10',
+  ]);
+  const items = build([t], 'peliculas');
+  const saga = (n) => items.filter((i) => i.path[1] === n).map((i) => i.year);
+  assert.deepEqual(saga('Aladdin'), [1992, 1994, 1996]);
+  assert.deepEqual(saga('Shrek'), [2001, 2004, 2010]);
+});
+
+test('una carpeta Trailer o Trailers no es una temporada', () => {
+  const t = lst([
+    "Marvel's X-Men [2000-2020]\\01.X-Men [2000] [HD]\\", '   X-Men (2000).mkv     10',
+    "Marvel's X-Men [2000-2020]\\01.X-Men [2000] [HD]\\Trailers\\", '   t1.mkv     1',
+    "Marvel's X-Men [2000-2020]\\01.X-Men [2000] [HD]\\Trailer [HD]\\", '   t2.mkv     1',
+  ]);
+  const [x] = build([t], 'marvel');
+  assert.equal(x.kind, 'movie');
+  assert.equal(x.files, 1, 'los tráilers no cuentan como archivos de la película');
 });

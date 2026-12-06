@@ -198,3 +198,9 @@ main{padding:0 16px}
 .cand img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cand b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:6px;font-size:12.5px;font-weight:500;line-height:1.3}
 .cand small{display:block;color:var(--mute);font-size:11.5px;margin-top:1px}
+.btn.danger{background:var(--bad);color:#fff}
+.btn.ghost.danger{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.sheet .btn.on{outline:2px solid var(--acc)}
+[data-card],[data-prow]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+/* Juegos: el icono cuadrado de Nintendo se ve entero */
+.poster[data-cover^="juegos:"] .art{background-size:100% auto;background-repeat:no-repeat;background-position:center}

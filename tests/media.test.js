@@ -18,7 +18,7 @@ test('Dual Audio y mezcla de calidades se ordenan de mayor a menor', () => {
   assert.deepEqual(m.audio, ['Latino', 'Inglés']);
 });
 test('sin pistas en los nombres → vacío', () => {
-  assert.deepEqual(mediaInfo(['S02E04.mkv']), { qualities: [], audio: [] });
+  assert.deepEqual(mediaInfo(['S02E04.mkv']), { qualities: [], sources: [], codecs: [], hdr: [], extras: [], audio: [], subs: false });
 });
 test('«lat» suelto cuenta como latino pero no dentro de otra palabra', () => {
   assert.deepEqual(mediaInfo(['Show S01E01 Lat 720p.mkv']).audio, ['Latino']);
@@ -28,4 +28,23 @@ test('isAiring detecta «en emisión» con o sin tilde', () => {
   assert.equal(isAiring('Naruto [En emisión]'), true);
   assert.equal(isAiring('Naruto (EN EMISION)'), true);
   assert.equal(isAiring('Naruto [Temporada 1]'), false);
+});
+
+test('origen del vídeo, códec, HDR y subtítulos', () => {
+  const a = mediaInfo(['Arrow - S01E01 - Piloto (x264 1080p NF WEB-DL audio es-419 en subt es-419) [GDriveLatinoHD].mkv']);
+  assert.deepEqual(a.qualities, ['1080p']);
+  assert.deepEqual(a.sources, ['WEB-DL']);
+  assert.deepEqual(a.codecs, ['H.264']);
+  assert.deepEqual(a.audio, ['Latino', 'Inglés']);
+  assert.equal(a.subs, true);
+  const b = mediaInfo(['Coco (2017) BDRip x265 1080p Latino.mkv']);
+  assert.deepEqual(b.sources, ['BDRip']);
+  assert.deepEqual(b.codecs, ['H.265']);
+  assert.equal(b.subs, false);
+  const c = mediaInfo(['X 2160p HDR10 DV WEBRip HEVC.mkv', 'X 1080p BRrip.mkv', 'X HDTV 720p.mkv', 'X 60 FPS IMAX.mkv']);
+  assert.deepEqual(c.qualities, ['4K', '1080p', '720p']);
+  assert.deepEqual(c.sources, ['WEB-DL', 'WEBRip', 'BluRay', 'BRRip', 'BDRip', 'HDTV', 'DVDRip'].filter((s) => ['WEBRip', 'BRRip', 'HDTV'].includes(s)));
+  assert.deepEqual(c.hdr, ['HDR10', 'Dolby Vision']);
+  assert.deepEqual(c.extras, ['IMAX', '60 FPS']);
+  assert.deepEqual(mediaInfo(['Película castellano.mkv']).audio, ['Castellano']);
 });

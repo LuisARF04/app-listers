@@ -101,6 +101,8 @@ export function createStore(kv) {
     async getDetails(id) { return (await kv.get(`det:${id}`)) ?? null; },
     async clearDetails(id) { await kv.del(`det:${id}`); },
     async countDetails() { return (await kv.keys()).filter((k) => k.startsWith('det:')).length; },
+    async getOverrides() { return (await kv.get('overrides')) ?? { deleted: [], moved: {} }; },
+    async setOverrides(o) { await kv.set('overrides', o); },
     async getWatch() { return (await kv.get('watch')) ?? {}; },
     async setWatch(w) { await kv.set('watch', w); },
     async getFavs() { return (await kv.get('favs')) ?? []; },

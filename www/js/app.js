@@ -1,8 +1,8 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalogFromTexts, partKey, CATALOG_VERSION, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { esc, COLLECTIONS, homeView, collectionView, foldersView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
-import { folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
+import { esc, COLLECTIONS, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
+import { applyOverrides, folderPaths, folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
 import { importLst, saveParts } from './importer.js';
 import { createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
 import { APP_VERSION } from './version.js';
@@ -17,15 +17,15 @@ const hooks = window.__cover ?? {}; // gancho solo para pruebas (fetcher falso)
 const baseFetch = hooks.fetcher ?? ((u, o) => fetch(u, o));
 // Límites de uso de cada servicio: milisegundos mínimos entre peticiones al mismo servidor.
 const fetcher = hooks.intervalMs === 0 ? baseFetch : createThrottledFetcher(baseFetch, {
-  'api.jikan.moe': 1100, 'apis.justwatch.com': 300, 'kitsu.io': 300,
-  'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50, 'shikimori.one': 400, 'www.wikidata.org': 100, 'www.ecured.cu': 300, 'v3.sg.media-imdb.com': 200,
+  'kitsu.io': 300,
+  'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50, 'shikimori.one': 400, 'www.wikidata.org': 50, 'www.ecured.cu': 300, 'v3.sg.media-imdb.com': 80, 'searching.nintendo-europe.com': 300,
 });
 const imageLoader = hooks.imageLoader ?? makeImageLoader(baseFetch);
 const coverUrls = new Map(); // id -> URL de la carátula (una sola por carátula)
 const ctx = { collections: {}, theme: 'dark', importFiles: null, health: {}, watch: {}, favs: [], news: {}, colState: {} };
 let paintTimer = null;
 const queue = createCoverQueue({
-  fetcher, store, concurrency: 6, imageLoader,
+  fetcher, store, concurrency: 8, imageLoader,
   onProgress: (p) => {
     ctx.progress = p;
     const el = document.getElementById('cover-progress');
@@ -131,6 +131,73 @@ async function upgradeCatalog() {
   return stale;
 }
 
+// El catálogo que se ve = el guardado + los cambios hechos al mantener pulsado (mover / eliminar).
+async function reloadCollections() {
+  ctx.overrides = await store.getOverrides();
+  ctx.collections = applyOverrides(await store.loadAll(), ctx.overrides);
+}
+
+function openSheet(html, onClick) {
+  document.getElementById('action-sheet')?.remove();
+  document.body.insertAdjacentHTML('beforeend', html);
+  const sheet = document.getElementById('action-sheet');
+  const close = () => { sheet.remove(); if (openSheetClose === close) openSheetClose = null; };
+  openSheetClose = close;
+  sheet.addEventListener('click', (e) => {
+    if (e.target === sheet) return close();
+    const b = e.target.closest('button');
+    if (b) { close(); onClick(b); }
+  });
+}
+
+async function saveOverrides(change) {
+  const o = await store.getOverrides();
+  change(o);
+  await store.setOverrides(o);
+  await reloadCollections();
+  const y = scrollY; route(); scrollTo(0, y);
+}
+
+function itemMenu(it) {
+  openSheet(actionSheet(it), (b) => {
+    if (b.dataset.act === 'move') {
+      const paths = folderPaths(ctx.collections[it.collection]?.items ?? []);
+      openSheet(moveSheet(it, paths), async (m) => {
+        if (m.dataset.path === '') return;
+        const path = paths[Number(m.dataset.path)];
+        await saveOverrides((o) => { o.moved = { ...o.moved, [it.id]: path }; });
+        toast(`Movido a ${path.join(' › ')}`);
+      });
+    } else if (b.dataset.act === 'delete') {
+      openSheet(confirmSheet(it), async (c) => {
+        if (!c.dataset.ok) return;
+        await saveOverrides((o) => { o.deleted = [...new Set([...(o.deleted ?? []), it.id])]; });
+        toast(`«${it.title}» eliminado`);
+      });
+    }
+  });
+}
+
+// Mantener pulsado un título abre su menú (Mover / Eliminar). El toque normal sigue abriendo la ficha.
+let pressTimer = null, pressed = false;
+const itemFromCard = (el) => {
+  const a = el.closest('[data-card],[data-prow],[data-crow]');
+  const id = a && decodeURIComponent((a.getAttribute('href') ?? '').replace(/^#\/i\//, ''));
+  return id ? allItems().find((i) => i.id === id) : null;
+};
+document.addEventListener('pointerdown', (e) => {
+  const it = itemFromCard(e.target);
+  if (!it) return;
+  pressed = false;
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => { pressed = true; navigator.vibrate?.(15); itemMenu(it); }, 550);
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointermove']) {
+  document.addEventListener(ev, (e) => { if (ev !== 'pointermove' || Math.abs(e.movementY) + Math.abs(e.movementX) > 6) clearTimeout(pressTimer); });
+}
+document.addEventListener('click', (e) => { if (pressed && itemFromCard(e.target)) { e.preventDefault(); e.stopPropagation(); pressed = false; } }, true);
+document.addEventListener('contextmenu', (e) => { if (itemFromCard(e.target)) e.preventDefault(); });
+
 const darkMq = window.matchMedia?.('(prefers-color-scheme: dark)');
 function applyTheme() {
   const t = resolveTheme(ctx.theme, darkMq ? darkMq.matches : true);
@@ -159,15 +226,24 @@ async function boot() {
   // covers-v3: se aceptaban resultados de otro año o con otro nombre; se vuelven a buscar (las manuales se conservan).
   // covers-v4: año estricto, EcuRed para novelas y logos para programas: se vuelven a buscar (las manuales se conservan).
   if (!(await store.getFlag('covers-v4'))) { await store.clearAutoCovers(); for (const f of ['covers-v2', 'covers-v3', 'covers-v4']) await store.setFlag(f); }
+  // covers-v5: motores nuevos (puente Wikidata→IMDb, iconos de Switch y de programas). Se vuelven a buscar las que
+  // no encontraron nada y las automáticas de juegos y programas; las elegidas a mano se quedan.
+  if (!(await store.getFlag('covers-v5'))) {
+    for (const [id, c] of Object.entries(await store.loadAllCovers())) {
+      if (c?.source === 'manual') continue;
+      if (c?.source === 'none' || id.startsWith('juegos:') || id.startsWith('programas:')) await store.clearCover(id);
+    }
+    await store.setFlag('covers-v5');
+  }
   await preloadCovers();
-  ctx.collections = await store.loadAll();
+  await reloadCollections();
   if (!Object.keys(ctx.collections).length) {
     app.innerHTML = '<main><p class="empty">Preparando tu catálogo…</p></main>';
     try { await firstRun(); } catch (e) { app.innerHTML = `<main><p class="empty">No se pudieron leer los listados incluidos. ${e.message}</p></main>`; return; }
-    ctx.collections = await store.loadAll();
+    await reloadCollections();
   } else {
     ctx.staleLists = await upgradeCatalog();
-    ctx.collections = await store.loadAll();
+    await reloadCollections();
     // Los títulos que ahora tienen nombre alternativo vuelven a buscar carátula y ficha si antes no encontraron nada.
     if (!(await store.getFlag('alt-retry-v1'))) {
       for (const it of allItems().filter((i) => i.altTitle)) {
@@ -313,7 +389,8 @@ function route() {
     });
     return;
   } else if (h.startsWith('#/ajustes')) {
-    app.innerHTML = settingsView({ ...ctx, version: ctx.version, health: ctx.health });
+    app.innerHTML = settingsView({ ...ctx, version: ctx.version, health: ctx.health, removedCount: ctx.overrides?.deleted?.length ?? 0 });
+    app.querySelector('#restore-removed')?.addEventListener('click', async () => { await saveOverrides((o) => { o.deleted = []; }); toast('Títulos restaurados'); });
     coverRows().then((rows) => {
       const el = document.getElementById('cover-progress');
       if (!el) return;
@@ -384,7 +461,7 @@ async function importFiles(files) {
       toast(`No se pudo cargar "${f.name}": ${e.message}`);
     }
   }
-  ctx.collections = await store.loadAll();
+  await reloadCollections();
   ctx.news = await store.getNews();
   route();
   startCovers();

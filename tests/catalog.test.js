@@ -22,8 +22,15 @@ const expand = (ranges) => {
 for (const k of ['animes', 'marvel', 'dc', 'novelas', 'juegos', 'programas']) {
   test(`buildCatalog ${k}: items account for every file in the listing`, () => {
     const { root, items } = build(k);
-    assert.equal(items.reduce((s, i) => s + i.files, 0), root.count);
-    assert.equal(items.reduce((s, i) => s + i.bytes, 0), root.bytes);
+    // Todo archivo cuenta salvo los de las carpetas de tráilers, que no son parte del título.
+    let tc = 0, tb = 0;
+    const walk = (d, inTrailer) => {
+      if (inTrailer) for (const f of d.files) { tc++; tb += f.size; }
+      for (const [n, x] of d.dirs) walk(x, inTrailer || /^\s*trailers?\b/i.test(n));
+    };
+    walk(load(k), false);
+    assert.equal(items.reduce((s, i) => s + i.files, 0), root.count - tc);
+    assert.equal(items.reduce((s, i) => s + i.bytes, 0), root.bytes - tb);
     assert.equal(new Set(items.map((i) => i.id)).size, items.length, 'ids are unique');
   });
 }
@@ -168,7 +175,7 @@ test('«en emisión» en la carpeta: estado airing, mismo id, calidad y audio po
   assert.equal(by['Serie E'].status, 'airing');
   assert.equal(by['Serie E'].airing, true);
   assert.equal(by['Serie E'].id, itemId('animes', 'Serie E', 2024), 'el id no cambia por la marca');
-  assert.deepEqual(by['Serie E'].media, { qualities: ['1080p'], audio: ['Latino', 'Inglés'] });
+  assert.deepEqual([by['Serie E'].media.qualities, by['Serie E'].media.audio], [['1080p'], ['Latino', 'Inglés']]);
   assert.equal(by['Serie F'].status, 'complete');
   assert.deepEqual(by['Serie F'].media.audio, ['Latino']);
   assert.equal(by['Serie G'].status, 'airing');
@@ -195,4 +202,9 @@ test('altTitle: nombre del archivo cuando no coincide con el de la carpeta', () 
 test('altTitle: no se usa un trozo del nombre de la carpeta', () => {
   const text = ['Assassins Creed The Rebel Collection\\', '   Assassins 1080p.nsp     10', 'total files 1    total size 10'].join('\n');
   assert.equal(buildCatalog(parseLst(text).root, 'juegos')[0].altTitle, undefined);
+});
+
+test('juegos: el Title ID del juego base queda en el título', () => {
+  const text = ['Mario Kart 8 Deluxe\\', '   Mario Kart 8 Deluxe [0100152000022000][v0].nsp     10', '   Mario Kart 8 Deluxe [0100152000022800][v196608].nsp     5', 'total files 2    total size 15'].join('\n');
+  assert.equal(buildCatalog(parseLst(text).root, 'juegos')[0].titleId, '0100152000022000');
 });

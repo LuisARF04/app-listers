@@ -2,7 +2,7 @@
 import { generatedCover } from './cover-art.js';
 import { seasonEpisodes } from './details.js';
 
-export const COLLECTIONS = [
+const COLLECTION_LIST = [
   { key: 'peliculas', name: 'Películas', hue: 40, icon: 'film' },
   { key: 'series', name: 'Series', hue: 190, icon: 'tv' },
   { key: 'animes', name: 'Animes', hue: 18, icon: 'tv' },
@@ -12,6 +12,8 @@ export const COLLECTIONS = [
   { key: 'juegos', name: 'Juegos NS', hue: 150, icon: 'gamepad' },
   { key: 'programas', name: 'Programas PC', hue: 265, icon: 'window' },
 ];
+// En el inicio y en Ajustes las colecciones van en orden alfabético.
+export const COLLECTIONS = [...COLLECTION_LIST].sort((x, y) => x.name.localeCompare(y.name, 'es'));
 
 export const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -52,6 +54,31 @@ export function bar({ title, back, settings }) {
 
 export const loadButton = (cls = 'btn') => `<label class="${cls}" for="file">Cargar .lst</label>
   <input id="file" type="file" accept=".lst,.txt,text/plain" multiple hidden>`;
+
+export function actionSheet(it) {
+  return `<div class="sheet" id="action-sheet" role="dialog" aria-label="Opciones de ${esc(it.title)}"><div>
+    <strong>${esc(it.title)}</strong>
+    <button class="btn ghost" data-act="move">Mover a otra carpeta</button>
+    <button class="btn ghost danger" data-act="delete">Eliminar</button>
+    <button class="btn ghost" data-act="">Cancelar</button></div></div>`;
+}
+
+export function moveSheet(it, paths) {
+  const current = (it.path ?? []).join(' › ');
+  return `<div class="sheet" id="action-sheet" role="dialog" aria-label="Mover ${esc(it.title)}"><div>
+    <strong>Mover «${esc(it.title)}» a…</strong>
+    ${paths.length ? paths.map((p, i) => `<button class="btn ghost${p.join(' › ') === current ? ' on' : ''}" data-path="${i}">${esc(p.join(' › '))}</button>`).join('')
+      : '<p class="lede">Esta colección no tiene carpetas.</p>'}
+    <button class="btn ghost" data-path="">Cancelar</button></div></div>`;
+}
+
+export function confirmSheet(it) {
+  return `<div class="sheet" id="action-sheet" role="alertdialog" aria-label="Confirmar eliminación"><div>
+    <strong>¿Eliminar «${esc(it.title)}»?</strong>
+    <p class="lede">Se quita de Lister; tus archivos no se tocan. Puedes recuperarlo en Ajustes › Catálogo.</p>
+    <button class="btn danger" data-ok="1">Eliminar</button>
+    <button class="btn ghost" data-ok="">Cancelar</button></div></div>`;
+}
 
 export function chooserSheet() {
   return `<div class="sheet" id="chooser" role="dialog" aria-label="¿A qué colección pertenece?"><div>
@@ -208,7 +235,10 @@ export function seasonTitle(s) {
   return `Temporada ${s.number}${years ? ` · ${years}` : ''}`;
 }
 
-export const mediaText = (m) => [m?.qualities?.join(' / '), m?.audio?.length ? `Audio ${m.audio.join(' e ')}` : ''].filter(Boolean).join(' · ');
+export const mediaText = (m) => [
+  m?.qualities?.join(' / '), m?.sources?.join(' / '), m?.codecs?.join(' / '), m?.hdr?.join(' / '), m?.extras?.join(' · '),
+  m?.audio?.length ? `Audio ${m.audio.join(' e ')}` : '', m?.subs ? 'Subtítulos' : '',
+].filter(Boolean).join(' · ');
 export const seasonCoverId = (it, s) => `${it.id}#s${s.number ?? 0}`;
 
 function seasonHtml(s, it, idx = 0, w = null, det = null) {
@@ -291,8 +321,8 @@ export function coverSheet({ canSearch, candidates, message }) {
 }
 
 export const SOURCE_LABELS = {
-  anilist: 'AniList', kitsu: 'Kitsu', jikan: 'Jikan', tvmaze: 'TVMaze',
-  justwatch: 'JustWatch', wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', wikidata: 'Wikidata (logos)', ecured: 'EcuRed',
+  anilist: 'AniList', kitsu: 'Kitsu', tvmaze: 'TVMaze',
+  wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', wikidata: 'Wikidata (logos)', puente: 'Wikidata → IMDb', switch: 'Nintendo (iconos)', eshop: 'eShop Nintendo', iconos: 'Iconos (jsDelivr)', ecured: 'EcuRed',
 };
 
 export function sourcesResultHtml(list) {
@@ -306,7 +336,7 @@ function healthHtml(health = {}) {
   return lines.join('');
 }
 
-export function settingsView({ theme, collections, progress, coverCounts, version, health }) {
+export function settingsView({ theme, collections, progress, coverCounts, version, health, removedCount = 0 }) {
   const rows = COLLECTIONS.map((c) => {
     const m = collections[c.key]?.meta;
     const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -326,6 +356,7 @@ export function settingsView({ theme, collections, progress, coverCounts, versio
     <div class="group">
       <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
       ${rows}
+      ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
     </div>
     <h2 class="sec">Carátulas</h2>
     <div class="group">

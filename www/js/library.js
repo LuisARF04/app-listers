@@ -106,3 +106,29 @@ export function foldersOf(items) {
   }
   return [...map.values()];
 }
+
+// Cambios que hace la persona desde la app (mantener pulsado): títulos quitados y títulos movidos de carpeta.
+// Se guardan aparte y se aplican sobre el catálogo, así sobreviven a volver a cargar el .lst.
+export function applyOverrides(collections, ov = {}) {
+  const deleted = new Set(ov.deleted ?? []);
+  const moved = ov.moved ?? {};
+  const out = {};
+  for (const [k, c] of Object.entries(collections)) {
+    out[k] = { ...c, items: (c.items ?? []).filter((i) => !deleted.has(i.id))
+      .map((i) => (moved[i.id] ? { ...i, path: moved[i.id], group: moved[i.id][0] ?? null } : i)) };
+  }
+  return out;
+}
+
+// Todas las carpetas (y subcarpetas) de una colección, en orden, para elegir a dónde mover un título.
+export function folderPaths(items) {
+  const seen = new Map();
+  for (const i of items) {
+    const p = i.path ?? (i.group ? [i.group] : []);
+    for (let n = 1; n <= p.length; n++) {
+      const key = p.slice(0, n).join('\u0000');
+      if (!seen.has(key)) seen.set(key, p.slice(0, n));
+    }
+  }
+  return [...seen.values()];
+}

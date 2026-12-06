@@ -45,6 +45,17 @@ export function programSearchName(title) {
   return name === name.toLowerCase() ? name.charAt(0).toUpperCase() + name.slice(1) : name;
 }
 
+// Índices incluidos en la app (se cargan una vez, solo si hacen falta).
+const localCache = new Map();
+function loadLocal(fetcher, path) {
+  if (!localCache.has(path)) {
+    localCache.set(path, req(fetcher, path).then((j) => { if (!j) localCache.delete(path); return j ?? null; }, (e) => { localCache.delete(path); throw e; }));
+  }
+  return localCache.get(path);
+}
+export const _resetLocalCache = () => localCache.clear();
+const compact = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[™®©]/g, '').replace(/[^a-z0-9]/g, '');
+
 const SOURCES = {
   async anilist(item, fetcher) {
     const body = JSON.stringify({
@@ -64,12 +75,7 @@ const SOURCES = {
       .map((d) => ({ title: d.attributes?.canonicalTitle, year: yearOf(d.attributes?.startDate), url: d.attributes?.posterImage?.large ?? d.attributes?.posterImage?.original, source: 'kitsu' }))
       .filter((c) => c.url);
   },
-  async jikan(item, fetcher) {
-    const j = await req(fetcher, `https://api.jikan.moe/v4/anime?q=${q(item.title)}&limit=5`);
-    return (j?.data ?? [])
-      .map((d) => ({ title: d.title, year: d.aired?.prop?.from?.year ?? null, url: d.images?.jpg?.large_image_url, source: 'jikan' }))
-      .filter((c) => c.url);
-  },
+
   async shikimori(item, fetcher) {
     const j = await req(fetcher, `https://shikimori.one/api/animes?search=${q(item.title)}&limit=5`);
     return (Array.isArray(j) ? j : [])
@@ -78,7 +84,7 @@ const SOURCES = {
   },
   async imdb(item, fetcher) {
     const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${q(item.year ? `${item.title} ${item.year}` : item.title)}.json`);
-    const want = item.kind === 'movie' ? /^(movie|tvMovie|video)$/ : item.kind === 'game' ? /^videoGame$/ : /^(tvSeries|tvMiniSeries)$/;
+    const want = item.kind === 'movie' ? /^(movie|tvMovie|video|short|tvShort|tvSpecial)$/ : item.kind === 'game' ? /^videoGame$/ : /^(tvSeries|tvMiniSeries)$/;
     return (j?.d ?? [])
       .filter((d) => want.test(d.qid ?? '') && d.i?.imageUrl)
       .map((d) => ({ title: d.l, year: d.y ?? null, url: d.i.imageUrl.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'imdb' }));
@@ -94,6 +100,9 @@ const SOURCES = {
     for (const h of hits) {
       const c = ent?.entities?.[h.id]?.claims ?? {};
       const file = (c.P2910 ?? c.P154 ?? [])[0]?.mainsnak?.datavalue?.value;
+      const site = c.P856?.[0]?.mainsnak?.datavalue?.value;
+      // Sin logo guardado: el icono que la web oficial del programa ofrece para móviles.
+      if (!file && site) { try { out.push({ ref: h.id, title: h.label, year: null, url: `${new URL(site).origin}/apple-touch-icon.png`, source: 'wikidata' }); } catch { /* web mal escrita */ } }
       if (file) out.push({ ref: h.id, title: h.label, year: null, url: `https://commons.wikimedia.org/wiki/Special:FilePath/${q(file.replace(/ /g, '_'))}?width=256`, source: 'wikidata' });
     }
     return out;
@@ -116,14 +125,69 @@ const SOURCES = {
     }
     return out;
   },
-  async justwatch(item, fetcher) {
-    const query = 'query S($country:Country!,$language:Language!,$first:Int!,$filter:TitleFilter){popularTitles(country:$country,first:$first,filter:$filter,sortBy:POPULAR,sortRandomSeed:0){edges{node{objectType content(country:$country,language:$language){title originalReleaseYear posterUrl(profile:S718,format:JPG)}}}}}';
-    const variables = { country: 'MX', language: 'es', first: 5, filter: { searchQuery: item.title, objectTypes: [item.kind === 'movie' ? 'MOVIE' : 'SHOW'], includeTitlesWithoutUrl: true } };
-    const j = await req(fetcher, 'https://apis.justwatch.com/graphql', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, variables }) });
-    return (j?.data?.popularTitles?.edges ?? [])
-      .map((e) => e.node?.content)
-      .filter((c) => c?.posterUrl)
-      .map((c) => ({ title: c.title, year: c.originalReleaseYear ?? null, url: `https://images.justwatch.com${c.posterUrl}`, source: 'justwatch' }));
+
+  // Puente: el nombre (en español o en inglés) se busca en Wikidata, que guarda el ID de IMDb de cada película
+  // y serie; con ese ID la carátula es exactamente la de ese título, sin confundir idiomas ni homónimos.
+  async puente(item, fetcher) {
+    const W = 'https://www.wikidata.org/w/api.php?';
+    const s = await req(fetcher, `${W}action=wbsearchentities&search=${q(item.title)}&language=es&uselang=es&type=item&limit=7&format=json&origin=*`);
+    const ids = (s?.search ?? []).map((h) => h.id).filter(Boolean);
+    if (!ids.length) return [];
+    const e = await req(fetcher, `${W}action=wbgetentities&ids=${ids.join('%7C')}&props=claims%7Clabels%7Caliases&languages=es%7Cen&format=json&origin=*`);
+    const out = [];
+    for (const id of ids) {
+      const ent = e?.entities?.[id];
+      const c = ent?.claims ?? {};
+      const imdb = c.P345?.[0]?.mainsnak?.datavalue?.value;
+      if (!/^tt\d+$/.test(imdb ?? '')) continue;
+      const time = (c.P577 ?? c.P580)?.[0]?.mainsnak?.datavalue?.value?.time;
+      const labels = [ent.labels?.es?.value, ent.labels?.en?.value, ...(ent.aliases?.es ?? []).map((a) => a.value), ...(ent.aliases?.en ?? []).map((a) => a.value)].filter(Boolean);
+      const cand = { title: labels[0], alt: labels.slice(1), year: Number(/\d{4}/.exec(time ?? '')?.[0]) || null };
+      if (!titleMatches(item, cand) || !yearMatches(item, cand)) continue;
+      const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${imdb}.json`);
+      const img = (j?.d ?? []).find((d) => d.id === imdb)?.i?.imageUrl ?? j?.d?.[0]?.i?.imageUrl;
+      if (img) { out.push({ ...cand, url: img.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'puente' }); break; }
+      if (item.kind === 'series') {
+        const t = await req(fetcher, `https://api.tvmaze.com/lookup/shows?imdb=${imdb}`);
+        if (t?.image?.original) { out.push({ ...cand, ref: t.id, url: t.image.original, source: 'puente' }); break; }
+      }
+    }
+    return out;
+  },
+  // Juegos de Switch: icono oficial de Nintendo según titledb (índice incluido), por Title ID o por nombre.
+  async switch(item, fetcher) {
+    const idx = await loadLocal(fetcher, 'data/switch-icons.json');
+    if (!idx) return [];
+    const url = (h) => `https://img-eshop.cdn.nintendo.net/i/${h}.jpg`;
+    const byId = item.titleId && idx[item.titleId];
+    if (byId) return [{ title: item.title, year: null, url: url(byId[1]), source: 'switch' }];
+    const want = compact(item.title);
+    const scored = [];
+    for (const [name, h, y] of Object.values(idx)) {
+      const c = { title: name.replace(/[™®]/g, ''), year: y || null };
+      if (!titleMatches({ ...item, year: null }, c)) continue;
+      scored.push({ ...c, url: url(h), source: 'switch', exact: compact(name) === want, len: name.length });
+    }
+    scored.sort((a, b) => b.exact - a.exact || a.len - b.len);
+    return scored.slice(0, 5).map(({ exact, len, ...c }) => c);
+  },
+  // eShop de Nintendo Europa: títulos en español; imagen cuadrada del juego.
+  async eshop(item, fetcher) {
+    const j = await req(fetcher, `https://searching.nintendo-europe.com/es/select?q=${q(item.title)}&fq=type%3AGAME&rows=5&wt=json`);
+    return (j?.response?.docs ?? [])
+      .map((d) => ({ title: d.title, year: yearOf(d.dates_released_dts?.[0]), url: d.image_url_sq_s ?? d.image_url, source: 'eshop' }))
+      .filter((c) => c.url);
+  },
+  // Programas: iconos a color de dashboard-icons (servidos por jsDelivr), por el nombre limpio del programa.
+  async iconos(item, fetcher) {
+    const slugs = await loadLocal(fetcher, 'data/icon-slugs.json');
+    if (!slugs) return [];
+    const byCompact = new Map(slugs.map((s) => [s.replace(/-/g, ''), s]));
+    const name = programSearchName(item.title);
+    const words = name.toLowerCase().split(/[\s.]+/).filter(Boolean);
+    const tries = [compact(name), compact(name.replace(/\b(desktop|antivirus|solution|framework|setup|player)\b/gi, '')), compact(words[0]), compact(`${words[0]}${words[1] ?? ''}`)];
+    const slug = tries.map((t) => byCompact.get(t)).find(Boolean);
+    return slug ? [{ title: name, year: null, url: `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/${slug}.png`, source: 'iconos' }] : [];
   },
   async tvmaze(item, fetcher) {
     const j = await req(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
@@ -172,12 +236,12 @@ export const SOURCE_NAMES = Object.keys(SOURCES);
 
 export function coverSourcesFor(item) {
   if (item.kind === 'series') {
-    if (item.collection === 'animes') return ['anilist', 'kitsu', 'shikimori', 'jikan', 'justwatch', 'wikipedia'];
-    return item.collection === 'novelas' ? ['ecured', 'wikipedia-es', 'tvmaze', 'imdb', 'justwatch', 'wikipedia'] : ['tvmaze', 'imdb', 'justwatch', 'wikipedia', 'wikipedia-es'];
+    if (item.collection === 'animes') return ['anilist', 'kitsu', 'shikimori', 'puente', 'wikipedia'];
+    return item.collection === 'novelas' ? ['ecured', 'puente', 'wikipedia-es', 'tvmaze', 'imdb'] : ['puente', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia'];
   }
-  if (item.kind === 'movie') return ['imdb', 'justwatch', 'wikipedia', 'wikipedia-es'];
-  if (item.kind === 'game') return ['wikipedia', 'imdb', 'wikipedia-es'];
-  if (item.kind === 'program') return ['wikidata'];
+  if (item.kind === 'movie') return ['puente', 'imdb', 'wikipedia-es', 'wikipedia'];
+  if (item.kind === 'game') return ['switch', 'eshop', 'wikipedia', 'imdb', 'wikipedia-es'];
+  if (item.kind === 'program') return ['iconos', 'wikidata'];
   return [];
 }
 
@@ -245,29 +309,38 @@ export async function findCoverUrl(item, fetcher, opts = {}) {
   return null;
 }
 
+// Las fuentes se consultan de 3 en 3 a la vez (sin esperar a que responda la anterior), y gana la primera
+// de la lista que dé un resultado válido: tan preciso como en orden, mucho más rápido con conexión lenta.
+const WINDOW = 3;
 async function findCoverUrlFor(item, fetcher, { skip, onResult } = {}) {
-  const chain = coverSourcesFor(item);
-  if (!chain.length) return null;
+  const chain = coverSourcesFor(item).filter((n) => !skip?.(n));
+  if (!coverSourcesFor(item).length) return null;
+  const started = [];
+  const start = (i) => {
+    if (i >= chain.length || started[i]) return;
+    started[i] = SOURCES[chain[i]](item, fetcher, 1).then((list) => ({ list }), (err) => ({ err }));
+  };
+  for (let i = 0; i < WINDOW; i++) start(i);
   let answered = false;
-  for (const name of chain) {
-    if (skip?.(name)) continue;
-    let list;
-    try {
-      list = await SOURCES[name](item, fetcher, 1);
-    } catch (e) {
-      if (e.status === 429) throw e;
-      onResult?.(name, 'error', e);
+  for (let i = 0; i < chain.length; i++) {
+    start(i);
+    const name = chain[i];
+    const r = await started[i];
+    start(i + WINDOW);
+    if (r.err) {
+      if (r.err.status === 429) throw r.err;
+      onResult?.(name, 'error', r.err);
       continue;
     }
     answered = true;
-    const hit = pick(list, item);
+    const hit = pick(r.list, item);
     if (hit) {
       onResult?.(name, 'ok');
       return hit.ref ? { url: hit.url, source: name, ref: hit.ref } : { url: hit.url, source: name };
     }
     onResult?.(name, 'empty');
   }
-  if (!answered) throw new Error('sin-fuentes');
+  if (!answered && chain.length) throw new Error('sin-fuentes');
   return null;
 }
 
@@ -301,7 +374,8 @@ export async function searchCandidates(item, fetcher) {
 export function createThrottledFetcher(base, gaps = {}) {
   const next = new Map();
   return async (url, opts) => {
-    const host = new URL(url).host;
+    let host = '';
+    try { host = new URL(url).host; } catch { /* archivo de la propia app */ }
     const gap = gaps[host] ?? 0;
     if (gap) {
       const now = Date.now();
@@ -319,18 +393,28 @@ export async function testSources(fetcher) {
     anilist: { collection: 'animes', kind: 'series', title: 'Naruto' },
     kitsu: { collection: 'animes', kind: 'series', title: 'Naruto' },
     shikimori: { collection: 'animes', kind: 'series', title: 'Naruto' },
-    jikan: { collection: 'animes', kind: 'series', title: 'Naruto' },
     imdb: { collection: 'marvel', kind: 'movie', title: 'Iron Man', year: 2008 },
-    justwatch: { collection: 'peliculas', kind: 'movie', title: 'Coco', year: 2017 },
+    puente: { collection: 'peliculas', kind: 'movie', title: 'Los Vengadores', year: 2012 },
     tvmaze: { collection: 'marvel', kind: 'series', title: 'Loki' },
     wikipedia: { collection: 'programas', kind: 'program', title: 'Firefox' },
     wikidata: { collection: 'programas', kind: 'program', title: 'Firefox' },
+    eshop: { collection: 'juegos', kind: 'game', title: 'Mario Kart 8 Deluxe' },
     ecured: { collection: 'novelas', kind: 'series', title: 'Los Hijos de Pandora' },
     'wikipedia-es': { collection: 'novelas', kind: 'series', title: 'Tierra Brava' },
+  };
+  // Switch e iconos buscan en índices de la propia app: lo que se prueba es si llegan sus imágenes.
+  const probe = {
+    switch: 'https://img-eshop.cdn.nintendo.net/i/55e0720b1a064e28b5df173d30b343ecd91287dc86942f833ffbf979a7a66ec9.jpg',
+    iconos: 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/firefox.png',
   };
   return Promise.all(SOURCE_NAMES.map(async (source) => {
     const t0 = Date.now();
     try {
+      if (probe[source]) {
+        const r = await fetcher(probe[source]);
+        if (!r.ok) throw new Error(`http-${r.status}`);
+        return { source, ok: true, ms: Date.now() - t0 };
+      }
       await SOURCES[source](sample[source], fetcher, 1);
       return { source, ok: true, ms: Date.now() - t0 };
     } catch (e) {

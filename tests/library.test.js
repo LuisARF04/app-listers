@@ -77,3 +77,16 @@ test('searchAll busca en todas las colecciones', () => {
   assert.deepEqual(searchAll(cols, 'arr').map((i) => i.title), ['Arrow']);
   assert.deepEqual(searchAll(cols, ' '), []);
 });
+
+test('applyOverrides: eliminados fuera y movidos a su nueva carpeta', async () => {
+  const { applyOverrides, folderPaths } = await import('../www/js/library.js');
+  const cols = { peliculas: { meta: {}, items: [
+    { id: 'a', title: 'A', group: 'X', path: ['X'] },
+    { id: 'b', title: 'B', group: 'X', path: ['X'] },
+    { id: 'c', title: 'C', group: 'Sagas', path: ['Sagas', 'Shrek'] },
+  ] } };
+  const out = applyOverrides(cols, { deleted: ['b'], moved: { a: ['Sagas', 'Shrek'] } });
+  assert.deepEqual(out.peliculas.items.map((i) => [i.id, i.path.join('/'), i.group]), [['a', 'Sagas/Shrek', 'Sagas'], ['c', 'Sagas/Shrek', 'Sagas']]);
+  assert.equal(cols.peliculas.items.length, 3, 'no cambia el original');
+  assert.deepEqual(folderPaths(cols.peliculas.items).map((p) => p.join('/')), ['X', 'Sagas', 'Sagas/Shrek']);
+});
