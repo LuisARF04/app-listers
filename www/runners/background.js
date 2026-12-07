@@ -25,11 +25,21 @@ function newer(a, b) {
   return false;
 }
 var nextId = 1;
+// Sin hora programada: se muestra al momento (las programadas no son exactas en Android 12+).
 function notify(list, title, body) {
-  list.push({ id: (Math.floor(now() / 1000) % 100000) * 10 + (nextId++ % 10), title: title, body: body, scheduleAt: new Date(now() + 2000) });
+  list.push({ id: (Math.floor(now() / 1000) % 100000) * 10 + (nextId++ % 10), title: title, body: body });
 }
-async function getJSON(url) { var r = await fetch(url); if (!r.ok) throw new Error('http-' + r.status); return r.json(); }
-async function getText(url) { var r = await fetch(url); if (!r.ok) throw new Error('http-' + r.status); return r.text(); }
+function send(list) {
+  if (!list.length) return;
+  try { CapacitorNotifications.schedule(list); }
+  catch (e) {
+    // Por si esta versión del motor exige una hora: se programa para dentro de un segundo.
+    CapacitorNotifications.schedule(list.map(function (n) { return Object.assign({}, n, { scheduleAt: new Date(now() + 1000) }); }));
+  }
+}
+var HEADERS = { 'User-Agent': 'Lister-Android', Accept: 'application/json' };
+async function getJSON(url) { var r = await fetch(url, { headers: HEADERS }); if (!r.ok) throw new Error('http-' + r.status); return r.json(); }
+async function getText(url) { var r = await fetch(url, { headers: HEADERS }); if (!r.ok) throw new Error('http-' + r.status); return r.text(); }
 
 function parseDigital(html) {
   var out = [], date = null, m;
@@ -100,15 +110,29 @@ addEventListener('sync', function (resolve, reject, args) {
   } catch (e) { reject(e); }
 });
 
-addEventListener('checkIn', async function (resolve, reject) {
+// Revisión periódica (y «Revisar ahora» desde Ajustes). Lo avisado solo se marca si la notificación salió.
+addEventListener('checkIn', async function (resolve) {
   var state = readJSON('state', null);
-  if (!state) { resolve(); return; }
+  var run = { at: now(), sent: 0, error: null, version: state && state.version };
+  if (!state) { run.error = 'La app aún no le pasó qué vigilar'; writeJSON('lastRun', run); resolve(run); return; }
   var seen = readJSON('seen', {});
   var out = [];
-  try { await checkVersion(state, seen, out); } catch (e) { /* sin conexión */ }
+  try { await checkVersion(state, seen, out); } catch (e) { run.error = 'GitHub: ' + (e && e.message); }
   await checkSeries(state, seen, out);
   await checkMovies(state, seen, out);
-  writeJSON('seen', seen);
-  try { if (out.length) CapacitorNotifications.schedule(out); } catch (e) { /* sin permiso */ }
-  resolve();
+  try { send(out); run.sent = out.length; writeJSON('seen', seen); }
+  catch (e) { run.error = 'No se pudo mostrar la notificación: ' + (e && e.message); }
+  writeJSON('lastRun', run);
+  resolve(run);
+});
+
+addEventListener('test', function (resolve) {
+  try {
+    send([{ id: 99999, title: 'Lister', body: 'Las notificaciones funcionan.' }]);
+    resolve({ ok: true });
+  } catch (e) { resolve({ ok: false, error: String(e && e.message) }); }
+});
+
+addEventListener('status', function (resolve) {
+  resolve(readJSON('lastRun', { at: null, sent: 0, error: null }));
 });

@@ -24,6 +24,7 @@ export const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const ICONS = {
+  home: '<path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-5H9v5H5a1 1 0 0 1-1-1z"/>',
   tv: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>',
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   gamepad: '<rect x="2.5" y="7" width="19" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4M16 11h.01M18 14h.01"/>',
@@ -47,7 +48,7 @@ export function fmtBytes(b) {
   return `${Math.max(1, Math.round(b / 1024 ** 2))} MB`;
 }
 const fmtN = (n) => n.toLocaleString('es');
-const plural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : many}`;
+export const plural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : many}`;
 
 export function bar({ title, back, settings }) {
   return `<header class="bar">
@@ -98,10 +99,11 @@ export function homeView(collections, o = {}) {
     const items = collections[c.key]?.items ?? [];
     const b = items.reduce((s, it) => s + it.bytes, 0);
     titles += items.length; files += items.reduce((s, it) => s + it.files, 0); bytes += b;
-    return `<a class="hrow" data-tile href="#/c/${c.key}" style="--h:${c.hue};--i:${i}">
-      <span class="hico">${icon(c.icon)}</span>
-      <span class="hname">${esc(c.name)}<small>${items.length ? `${plural(items.length, 'título', 'títulos')} · ${fmtBytes(b)}` : 'Sin listado'}</small></span>
-      ${icon('chev')}</a>`;
+    const thumb = o.thumbs?.[c.key];
+    return `<a class="lrow" data-tile href="#/c/${c.key}" style="--h:${c.hue};--i:${i}">
+      <span class="lthumb"${thumb ? ` data-cover="${esc(thumb)}"` : ''}><span class="art"></span>${icon(c.icon)}</span>
+      <span class="hname">${esc(c.name)}<small>${items.length ? fmtBytes(b) : 'Sin listado'}</small></span>
+      <span class="lcount">${items.length ? fmtN(items.length) : ''}</span></a>`;
   }).join('');
   const news = Object.entries(o.news ?? {}).filter(([k]) => !k.startsWith('_'));
   const ownedNews = o.news?._owned?.length ? `<div class="nrow"><span>Ya lo tienes</span><small>${o.news._owned.slice(0, 6).map(esc).join(', ')}${o.news._owned.length > 6 ? '…' : ''} (estaba en Por descargar)</small></div>` : '';
@@ -110,31 +112,19 @@ export function homeView(collections, o = {}) {
       n.added.length ? `${plural(n.added.length, 'título nuevo', 'títulos nuevos')}: ${n.added.slice(0, 4).map((x) => esc(x.title)).join(', ')}${n.added.length > 4 ? '…' : ''}` : '',
       n.grown.length ? `nuevos episodios en ${n.grown.slice(0, 4).map((x) => `${esc(x.title)} (+${x.episodes})`).join(', ')}${n.grown.length > 4 ? '…' : ''}` : '',
     ].filter(Boolean).join(' · ')}</small></div>`).join('')}</div>` : '';
-  return `<header class="bar home"><h1>Lister</h1>
-      <a class="icon-btn" href="#/ajustes" aria-label="Ajustes">${icon('gear')}</a></header>
+  return `<header class="hometitle"><h1>Lister</h1><p>${fmtN(titles)} títulos · ${fmtBytes(bytes)}</p></header>
     <main class="${o.intro ? 'intro' : ''}">
-    <div class="search gsearch">${icon('search')}<input id="gq" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar en todo" aria-label="Buscar en todas las colecciones" value="${esc(o.query ?? '')}"></div>
+    <div class="search gsearch">${icon('search')}<input id="gq" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar en tu catálogo" aria-label="Buscar en todas las colecciones" value="${esc(o.query ?? '')}"></div>
     <div id="home-results" hidden></div>
     <div id="home-body">
     ${o.update ? `<div class="news upd"><div class="nhead"><b>Lister ${esc(o.update.version)} disponible</b><a class="btn" href="#/ajustes" id="update-go">Actualizar</a></div></div>` : ''}
     ${newsHtml}
     ${o.episodesHtml ?? ''}
-    <div class="stats"><div><b>${fmtN(titles)}</b><span>títulos</span></div><div><b>${fmtN(files)}</b><span>archivos</span></div><div><b>${fmtBytes(bytes)}</b><span>en total</span></div></div>
+    <div id="home-estrenos">${o.estrenosHtml ?? ''}</div>
     ${o.continueHtml ?? ''}${o.favsHtml ?? ''}
     <h2 class="sec">Colecciones</h2>
-    <nav class="group">${rows}</nav>
-    <nav class="group gap"><a class="hrow" href="#/buscar" id="online-link" style="--h:210;--i:6">
-      <span class="hico">${icon('search')}</span>
-      <span class="hname">Buscar en internet<small>Encuentra lo que no tienes y añádelo a «Por descargar»</small></span>${icon('chev')}</a>
-      <a class="hrow" href="#/por-descargar" id="wanted-link" style="--h:280;--i:6">
-      <span class="hico">${icon('clock')}</span>
-      <span class="hname">Por descargar<small>${o.wantedCount ? plural(o.wantedCount, 'título', 'títulos') : 'Vacío'}</small></span>${icon('chev')}</a>
-      <a class="hrow" href="#/estrenos" id="estrenos-link" style="--h:330;--i:6">
-      <span class="hico">${icon('star')}</span>
-      <span class="hname">Estrenos del mes<small>Series, plataformas, digital y cines</small></span>${icon('chev')}</a></nav>
-    <nav class="group gap"><a class="hrow" href="#/pendientes" id="pending-link" style="--h:38;--i:6">
-      <span class="hico">${icon('clock')}</span>
-      <span class="hname">Pendientes<small>${o.pendingCount ? `${plural(o.pendingCount, 'título incompleto o en emisión', 'títulos incompletos o en emisión')}` : 'Todo está completo'}</small></span>${icon('chev')}</a></nav>
+    <nav class="clist">${rows}</nav>
+    <a class="pendlink" href="#/pendientes" id="pending-link">${icon('clock')}<span>Pendientes<small>${o.pendingCount ? `${plural(o.pendingCount, 'título incompleto o en emisión', 'títulos incompletos o en emisión')}` : 'Todo está completo'}</small></span>${icon('chev')}</a>
     <p class="foot">${loadButton('btn ghost')}</p></div></main>`;
 }
 
@@ -400,6 +390,11 @@ export function settingsView(o) {
       ${rows}
       ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
     </div>
+    <h2 class="sec">Notificaciones</h2>
+    <div class="group">
+      <div class="row col"><div>Estado<small id="notif-state">Comprobando…</small><small id="notif-last"></small></div>
+        <div class="btnrow"><button class="btn ghost" id="notif-allow">Activar</button><button class="btn ghost" id="notif-test">Probar</button><button class="btn ghost" id="notif-run">Revisar ahora</button></div></div>
+    </div>
     <h2 class="sec">Estrenos del mes</h2>
     <div class="group"><div class="row col"><div>Plataformas<small>Elige de cuáles quieres ver sus estrenos.</small></div>
       <div class="filters plats">${(o.platformsAll ?? []).map((p) => `<button class="chip${(o.platforms ?? []).includes(p.key) ? ' on' : ''}" data-plat="${p.key}" aria-pressed="${(o.platforms ?? []).includes(p.key)}">${esc(p.name)}</button>`).join('')}</div></div></div>
@@ -477,6 +472,25 @@ export function onlineResultsHtml(results, state = {}) {
         ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : s === 'wanted' ? '<span class="badge want">por descargar</span>' : ''}</span>
       <h3>${esc(r.title)}</h3><div class="sub">${[r.year, TYPE_LABELS[r.type]].filter(Boolean).join(' · ')}</div></button>`;
   }).join('')}</div>`;
+}
+
+// Inicio: fila de estrenos del mes con la fecha encima de cada carátula.
+const MES3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'];
+export function estrenosRowHtml(list, label) {
+  if (!list.length) return '';
+  return `<h2 class="sec seclink"><a href="#/estrenos">Estrenos de ${esc(label)} ${icon('chev')}</a></h2><div class="shelf">${list.map((x) => {
+    const g = generatedCover(x.title, x.kind);
+    const [, m, d] = x.date.split('-').map(Number);
+    return `<a class="card" href="#/estrenos"><span class="poster" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span>
+      <span class="dbadge"><b>${d}</b>${MES3[m - 1]}</span></span><h3>${esc(x.title)}</h3></a>`;
+  }).join('')}</div>`;
+}
+
+// Barra de abajo: las cinco secciones principales.
+export const TABS = [['#/', 'Inicio', 'home'], ['#/buscar', 'Buscar', 'search'], ['#/estrenos', 'Estrenos', 'star'], ['#/por-descargar', 'Por descargar', 'clock'], ['#/ajustes', 'Ajustes', 'gear']];
+export function tabbarHtml(active, wantedCount = 0) {
+  return TABS.map(([href, label, ic]) => `<a href="${href}" class="tbi${href === active ? ' on' : ''}" id="tab-${ic}"${href === active ? ' aria-current="page"' : ''}>
+    <span class="tico">${icon(ic)}${ic === 'clock' && wantedCount ? `<i class="tdot">${wantedCount > 99 ? '99+' : wantedCount}</i>` : ''}</span><span>${label}</span></a>`).join('');
 }
 
 // Estrenos del mes: pestañas y lista con «Añadir» a Por descargar.

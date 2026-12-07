@@ -44,3 +44,12 @@ test('programas: web oficial conocida → icono con alternativas', async () => {
   assert.equal(r?.url, 'https://www.internetdownloadmanager.com/apple-touch-icon.png');
   assert.deepEqual(r?.alts, ['https://icon.horse/icon/internetdownloadmanager.com', 'https://icons.duckduckgo.com/ip3/internetdownloadmanager.com.ico']);
 });
+
+test('películas anime (Detective Conan): AniList conoce «Movie 01» con su año', async () => {
+  _resetLocalCache();
+  const f = fake((u, o) => (u === 'https://graphql.anilist.co' && JSON.parse(o.body).variables.s.startsWith('Detective Conan Movie 01')
+    ? res({ data: { Page: { media: [{ id: 779, title: { english: 'Detective Conan Movie 01: The Time Bombed Skyscraper', romaji: 'Meitantei Conan: Tokei Jikake no Matenrou' }, startDate: { year: 1997 }, coverImage: { large: 'https://s4.anilist.co/conan1.jpg' } }] } } })
+    : res({})));
+  const r = await findCoverUrl(movie('Detective Conan Movie 01: The Time-Bombed Skyscraper', 1997, ['Sagas', 'Detective Conan']), f);
+  assert.equal(r?.url, 'https://s4.anilist.co/conan1.jpg');
+});

@@ -1,7 +1,7 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalogFromTexts, partKey, CATALOG_VERSION, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { esc, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
+import { esc, plural, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
 import { applyOverrides, folderPaths, folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
 import { importLst, saveParts } from './importer.js';
 import { programSearchName, searchTitles, createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
@@ -13,8 +13,8 @@ import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
 import { refFromCover } from './details.js';
-import { releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS } from './ui.js';
-import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, platformName } from './estrenos.js';
+import { releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, tabbarHtml, TABS } from './ui.js';
+import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, mergeCinema, platformName } from './estrenos.js';
 import { imdbPoster } from './covers.js';
 
 const app = document.getElementById('app');
@@ -62,9 +62,29 @@ let replacing = false;
 let openSheetClose = null;
 function onHashChange() {
   const h = location.hash || '#/';
-  if (replacing) { nav.replaceTop(h); replacing = false; } else nav.visit(h);
+  let dir = 'fwd';
+  if (replacing) { nav.replaceTop(h); replacing = false; dir = 'back'; } else dir = nav.visit(h) === 'back' ? 'back' : 'fwd';
+  if (TABS.some(([t]) => t === h)) dir = 'tab';
   openSheetClose?.();
   route();
+  animateEnter(dir);
+}
+// Transición entre pantallas: entra deslizándose (adelante/atrás) o con un fundido (barra de abajo).
+function animateEnter(dir) {
+  app.classList.remove('fwd', 'back', 'tab');
+  void app.offsetWidth;
+  app.classList.add(dir);
+  scrollTo(0, 0);
+}
+// Barra de abajo, siempre visible; marca la sección en la que estás.
+const tabbar = document.createElement('nav');
+tabbar.id = 'tabbar';
+tabbar.setAttribute('aria-label', 'Secciones');
+document.body.appendChild(tabbar);
+function updateTabbar() {
+  const h = location.hash || '#/';
+  const active = TABS.map(([t]) => t).find((t) => (t === '#/' ? h === '#/' || h === '' || h === '#' : h.startsWith(t))) ?? '';
+  tabbar.innerHTML = tabbarHtml(active, (ctx.wanted ?? []).length);
 }
 function goBack(target) {
   if (nav.previous() === target) { history.back(); return; }
@@ -224,7 +244,7 @@ function loadEstrenos({ force = false } = {}) {
   const { key } = monthRange();
   const pk = [...ctx.platforms].sort().join(',');
   const e = ctx.estrenos;
-  if (!force && e?.complete && e.month === key && e.pk === pk && Date.now() - e.checkedAt < HALF_DAY) return Promise.resolve(e);
+  if (!force && e && e.month === key && e.pk === pk && Date.now() - e.checkedAt < (e.complete ? HALF_DAY : 10 * 60 * 1000)) return Promise.resolve(e);
   if (estrenosLoading) return estrenosLoading;
   const next = { month: key, pk, checkedAt: Date.now(), dayCache: e?.month === key ? (e.dayCache ?? {}) : {}, series: [], platform: [], cinema: [], digital: [], complete: false };
   // Mientras llega lo nuevo se sigue viendo lo anterior de este mes.
@@ -232,7 +252,8 @@ function loadEstrenos({ force = false } = {}) {
   ctx.estrenos = next;
   const save = () => store.setMeta('estrenos', ctx.estrenos);
   const parts = [
-    monthlyFilms(fetcher, ctx.platforms).then((r) => { next.platform = r.platform; next.cinema = r.cinema; estrenosPaint(); }),
+    monthlyFilms(fetcher, ctx.platforms).then((r) => { next.platform = r.platform; next.cinemaWd = r.cinema; next.cinema = mergeCinema(next.cinemaWiki ?? [], r.cinema, r.platform); estrenosPaint(); }),
+    monthlyCinemaWiki(fetcher).then((r) => { next.cinemaWiki = r; next.cinema = mergeCinema(r, next.cinemaWd ?? [], next.platform ?? []); estrenosPaint(); }),
     monthlyDigital(fetcher).then((r) => { next.digital = r; estrenosPaint(); }),
     monthlySeries(fetcher, ctx.platforms, Date.now(), next.dayCache).then((r) => { next.series = r; estrenosPaint(); }),
   ];
@@ -279,6 +300,44 @@ function syncBackground() {
     try { await BR.dispatchEvent({ label: RUNNER, event: 'sync', details: { version: APP_VERSION, series, movies } }); } catch { /* sin runner */ }
   }, 1500);
 }
+// Ajustes → Notificaciones: permiso, prueba y última revisión en segundo plano.
+const fmtWhen = (t) => new Date(t).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+async function setupNotifSettings() {
+  const st = document.getElementById('notif-state'), last = document.getElementById('notif-last');
+  const BR = runnerPlugin();
+  if (!st) return;
+  if (!BR) { st.textContent = 'Solo en el teléfono'; document.querySelectorAll('#notif-allow,#notif-test,#notif-run').forEach((b) => { b.disabled = true; }); return; }
+  const showPerm = async () => {
+    try {
+      const p = await BR.checkPermissions();
+      const v = p?.notifications;
+      st.textContent = v === 'granted' ? 'Permitidas' : v === 'denied' ? 'Bloqueadas: actívalas en Ajustes de Android → Apps → Lister → Notificaciones' : 'Sin permiso todavía: toca «Activar»';
+      document.getElementById('notif-allow').hidden = v === 'granted';
+    } catch { st.textContent = 'No se pudo comprobar el permiso'; }
+  };
+  const showLast = async (run) => {
+    try {
+      const r = run ?? await BR.dispatchEvent({ label: RUNNER, event: 'status', details: {} });
+      last.textContent = r?.at ? `Última revisión: ${fmtWhen(r.at)} · ${r.sent ? plural(r.sent, 'aviso', 'avisos') : 'sin novedades'}${r.error ? ` · ${r.error}` : ''}` : 'Aún no ha hecho ninguna revisión en segundo plano.';
+    } catch (e) { last.textContent = `No responde el servicio en segundo plano (${e?.message ?? 'error'})`; }
+  };
+  document.getElementById('notif-allow').onclick = async () => { try { await BR.requestPermissions({ apis: ['notifications'] }); } catch { /* */ } showPerm(); };
+  document.getElementById('notif-test').onclick = async () => {
+    try {
+      const r = await BR.dispatchEvent({ label: RUNNER, event: 'test', details: {} });
+      toast(r?.ok === false ? `No salió: ${r.error}` : 'Enviada: debería aparecer arriba');
+    } catch (e) { toast(`No salió: ${e?.message ?? 'error'}`); }
+  };
+  document.getElementById('notif-run').onclick = async (ev) => {
+    ev.target.disabled = true; last.textContent = 'Revisando…';
+    syncBackground(); await sleepMs(1800);
+    try { await showLast(await BR.dispatchEvent({ label: RUNNER, event: 'checkIn', details: {} })); } catch (e) { last.textContent = `Falló: ${e?.message ?? 'error'}`; }
+    ev.target.disabled = false;
+  };
+  showPerm(); showLast();
+}
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function askNotifications() {
   const BR = runnerPlugin();
   if (!BR || (await store.getFlag('notif-asked'))) return;
@@ -476,6 +535,13 @@ async function boot() {
       }
       await store.setFlag('covers-v7');
     }
+    // covers-v8: AniList y Kitsu también para películas (las de anime, como Detective Conan).
+    if (!(await store.getFlag('covers-v8'))) {
+      for (const it of allItems().filter((i) => i.kind === 'movie')) {
+        if ((await store.getCover(it.id))?.source === 'none') await store.clearCover(it.id);
+      }
+      await store.setFlag('covers-v8');
+    }
     if (ctx.staleLists.length) {
       const names = ctx.staleLists.map((k) => COLLECTIONS.find((c) => c.key === k)?.name ?? k).join(', ');
       setTimeout(() => toast(`Vuelve a cargar el .lst de ${names} para aplicar las mejoras`), 800);
@@ -507,6 +573,16 @@ function paintCovers(root = app) {
     if (art) art.style.backgroundImage = `url(${url})`;
     el.classList.add('has-img');
   }
+}
+
+function homeEstrenosHtml() {
+  const e = ctx.estrenos;
+  if (!e || e.month !== monthRange().key) return '';
+  const today = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+  const all = [...(e.cinema ?? []), ...(e.platform ?? []), ...(e.series ?? []), ...(e.digital ?? [])].filter((x) => x.date >= today);
+  const withPoster = all.filter((x) => x.poster);
+  const list = (withPoster.length >= 6 ? withPoster : all).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 14);
+  return estrenosRowHtml(list, monthRange().label.split(' ')[0]);
 }
 
 function episodesHomeHtml(byId) {
@@ -556,6 +632,10 @@ function mountSagaGaps(def, prefix, items, stKey) {
 const allItems = () => Object.values(ctx.collections).flatMap((c) => c.items);
 
 function route() {
+  routeInner();
+  updateTabbar();
+}
+function routeInner() {
   const h = location.hash || '#/';
   let m;
   if (!h.startsWith('#/i/')) ctx.backTo = h.startsWith('#/ajustes') ? null : h;
@@ -783,12 +863,17 @@ function route() {
     app.querySelector('#backup-export').onclick = exportBackup;
     app.querySelector('#backup-file').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importBackup(f); };
     app.querySelector('#update-check').onclick = runUpdateCheck;
+    setupNotifSettings();
     if (ctx.update?.available) runUpdateCheck();
     app.querySelector('#sources-test').onclick = runSourcesTest;
   } else {
     const items = allItems();
     const byId = new Map(items.map((i) => [i.id, i]));
+    const thumbs = Object.fromEntries(COLLECTIONS.map((c) => [c.key, (ctx.collections[c.key]?.items ?? []).find((i) => coverUrls.has(i.id))?.id]));
+    estrenosPaint = () => { const el = document.getElementById('home-estrenos'); if (el) el.innerHTML = homeEstrenosHtml(); };
+    if (navigator.onLine !== false) loadEstrenos().catch(() => {});
     app.innerHTML = homeView(ctx.collections, {
+      thumbs, estrenosHtml: homeEstrenosHtml(),
       intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
       continueHtml: shelfHtml('Seguir viendo', continueWatching(items, ctx.watch).slice(0, 12), viewOpts()),
       favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),

@@ -346,7 +346,7 @@ export function coverTiersFor(item) {
     if (item.collection === 'animes') return [['anilist', 'kitsu', 'shikimori'], ['puente', 'puente-es'], ['wikipedia']];
     return item.collection === 'novelas' ? [['ecured', 'puente', 'puente-es'], ['wikipedia-es', 'tvmaze', 'imdb']] : [['puente', 'puente-es', 'tvmaze', 'imdb'], ['wikipedia-es', 'wikipedia']];
   }
-  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb', 'saga'], ['wikipedia-es', 'wikipedia']];
+  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb', 'saga'], ['wikipedia-es', 'wikipedia', 'anilist', 'kitsu']];
   if (item.kind === 'game') return [['switch'], ['eshop', 'wikipedia', 'imdb'], ['wikipedia-es']];
   if (item.kind === 'program') return [['iconos', 'sitio'], ['wikidata']];
   return [];

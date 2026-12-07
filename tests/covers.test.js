@@ -29,8 +29,8 @@ test('coverSourcesFor lists the fallback chain per kind', () => {
   assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['puente', 'puente-es', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('series', 'series', 'A')), ['puente', 'puente-es', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['ecured', 'puente', 'puente-es', 'wikipedia-es', 'tvmaze', 'imdb']);
-  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'saga', 'wikipedia-es', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'saga', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'saga', 'wikipedia-es', 'wikipedia', 'anilist', 'kitsu']);
+  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'saga', 'wikipedia-es', 'wikipedia', 'anilist', 'kitsu']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['switch', 'eshop', 'wikipedia', 'imdb', 'wikipedia-es']);
   assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['iconos', 'sitio', 'wikidata']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);

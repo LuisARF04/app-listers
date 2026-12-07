@@ -11,7 +11,7 @@
       "src": "runners/background.js",
       "event": "checkIn",
       "repeat": true,
-      "interval": 60,
+      "interval": 30,
       "autoStart": true
     }
   }

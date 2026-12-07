@@ -70,10 +70,13 @@ export async function monthlySeries(fetcher, platforms, now = Date.now(), cache 
 export async function monthlyFilms(fetcher, platforms, now = Date.now(), { minLinks = 10 } = {}) {
   const { start, next } = monthRange(now);
   const S = `"${start}T00:00:00Z"^^xsd:dateTime`, E = `"${next}T00:00:00Z"^^xsd:dateTime`;
+  // Fecha con precisión de día en este mes; y ninguna fecha anterior conocida (al menos de mes), sin contar las descartadas.
   const sparql = `SELECT ?f ?fLabel ?first ?imdb ?links (GROUP_CONCAT(DISTINCT ?dl; separator="|") AS ?dists) WHERE {
-    ?f wdt:P31 wd:Q11424 ; wdt:P577 ?first ; wikibase:sitelinks ?links .
-    FILTER(?first >= ${S} && ?first < ${E})
-    FILTER NOT EXISTS { ?f wdt:P577 ?e . FILTER(?e < ${S}) }
+    ?f wdt:P31 wd:Q11424 ; wikibase:sitelinks ?links ; p:P577 ?st .
+    ?st psv:P577 ?tv ; wikibase:rank ?rk . ?tv wikibase:timeValue ?first ; wikibase:timePrecision ?pr .
+    FILTER(?pr >= 11 && ?first >= ${S} && ?first < ${E} && ?rk != wikibase:DeprecatedRank)
+    FILTER NOT EXISTS { ?f p:P577 ?s2 . ?s2 psv:P577 ?t2 ; wikibase:rank ?r2 . ?t2 wikibase:timeValue ?e ; wikibase:timePrecision ?p2 .
+      FILTER(?p2 >= 10 && ?e < ${S} && ?r2 != wikibase:DeprecatedRank) }
     OPTIONAL { ?f wdt:P345 ?imdb }
     OPTIONAL { { ?f wdt:P750 ?d } UNION { ?f wdt:P449 ?d } ?d rdfs:label ?dl . FILTER(LANG(?dl) = "en") }
     SERVICE wikibase:label { bd:serviceParam wikibase:language "es,en". ?f rdfs:label ?fLabel . }
@@ -110,4 +113,68 @@ export async function monthlyDigital(fetcher, now = Date.now()) {
   const { start, next } = monthRange(now);
   return (await fetchDigitalList(fetcher)).filter((x) => x.date >= start && x.date < next)
     .map((x) => ({ key: `dvd:${x.url}`, kind: 'movie', title: x.title, date: x.date, year: Number(x.date.slice(0, 4)), platform: null, imdb: null }));
+}
+
+// Wikipedia en inglés: «List of American films of AAAA», tabla con el mes en letras sueltas y el día en negrita.
+const MON3 = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+export function parseUsFilmList(wikitext, year) {
+  const out = [];
+  let month = null, day = null;
+  for (const row of String(wikitext).split(/\n\|-/)) {
+    for (const line of row.split('\n')) {
+      if (!line.startsWith('!') || !/<br\s*\/?>/i.test(line)) continue;
+      const letters = line.slice(line.lastIndexOf('|') + 1).replace(/<br\s*\/?>/gi, '').replace(/[^A-Za-z]/g, '').toUpperCase();
+      const mi = MON3.indexOf(letters.slice(0, 3));
+      if (mi >= 0) { month = mi + 1; day = null; }
+    }
+    const d = /'''\s*(\d{1,2})\s*'''/.exec(row);
+    if (d) day = Number(d[1]);
+    const rest = row.replace(/'''\s*\d{1,2}\s*'''/g, '');
+    let title = null, page = null;
+    const link = /''\[\[([^\]|]+)(?:\|([^\]]+))?\]\]''/.exec(rest);
+    if (link) { page = link[1].trim(); title = (link[2] ?? link[1].replace(/\s*\([^)]*\)$/, '')).trim(); }
+    else {
+      const plain = /(?:^|\|)\s*''([^'\n[\]{}|]{2,})''/m.exec(rest);
+      if (plain) title = plain[1].trim();
+    }
+    if (title && month && day) out.push({ title, page, date: `${year}-${pad(month)}-${pad(day)}` });
+  }
+  return out;
+}
+
+export async function monthlyCinemaWiki(fetcher, now = Date.now()) {
+  const { start, next } = monthRange(now);
+  const year = start.slice(0, 4);
+  const j = await req(fetcher, `https://en.wikipedia.org/w/api.php?action=parse&page=List_of_American_films_of_${year}&prop=wikitext&format=json&formatversion=2&origin=*`);
+  const text = typeof j?.parse?.wikitext === 'string' ? j.parse.wikitext : j?.parse?.wikitext?.['*'] ?? '';
+  const films = parseUsFilmList(text, year).filter((x) => x.date >= start && x.date < next);
+  // Nombre en español e ID de IMDb desde Wikidata, de 50 en 50.
+  const byPage = new Map();
+  const pages = [...new Set(films.map((x) => x.page).filter(Boolean))];
+  for (let i = 0; i < pages.length; i += 50) {
+    const e = await req(fetcher, `https://www.wikidata.org/w/api.php?action=wbgetentities&sites=enwiki&titles=${encodeURIComponent(pages.slice(i, i + 50).join('|'))}&props=labels%7Cclaims%7Csitelinks&languages=es&sitefilter=enwiki&format=json&origin=*`);
+    for (const ent of Object.values(e?.entities ?? {})) {
+      const t = ent.sitelinks?.enwiki?.title;
+      if (t) byPage.set(t, { es: ent.labels?.es?.value ?? null, imdb: ent.claims?.P345?.[0]?.mainsnak?.datavalue?.value ?? null });
+    }
+  }
+  return films.map((x) => {
+    const w = byPage.get(x.page) ?? {};
+    const es = w.es && w.es !== x.title ? w.es : null;
+    return { key: w.imdb ? `imdb:${w.imdb}` : `wp:${x.page ?? x.title}`, kind: 'movie', title: es ?? x.title, alt: es ? [x.title] : [], date: x.date, year: Number(year), imdb: w.imdb ?? null, platform: null };
+  });
+}
+
+const norm = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export function mergeCinema(wiki, wd, platformFilms = []) {
+  const keys = (x) => [x.imdb && `i:${x.imdb}`, ...[x.title, ...(x.alt ?? [])].map((t) => `t:${norm(t)}`)].filter(Boolean);
+  const seen = new Set(platformFilms.flatMap(keys));
+  const out = [];
+  for (const x of [...wiki, ...wd]) {
+    const k = keys(x);
+    if (k.some((y) => seen.has(y))) continue;
+    k.forEach((y) => seen.add(y));
+    out.push(x);
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }
