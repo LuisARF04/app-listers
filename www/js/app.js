@@ -1018,7 +1018,7 @@ function openCoverSheet(item, state = {}) {
       grid.innerHTML = '<p class="empty">Cargando iconos…</p>';
       try { slugs = await (await fetch('data/icon-slugs.json')).json(); } catch { grid.innerHTML = '<p class="empty">No se pudo cargar la lista de iconos.</p>'; return; }
     }
-    iq.value = programSearchName(item.title).split(/\s+/)[0] ?? '';
+    if (!iq.value.trim()) iq.value = programSearchName(item.title).split(/\s+/)[0] ?? '';
     drawIcons();
     iq.focus();
   };

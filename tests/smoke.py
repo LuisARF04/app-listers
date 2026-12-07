@@ -115,9 +115,9 @@ try:
                 page.click("#cover-change")
                 page.click("#cover-icons")
                 page.wait_for_selector("#icon-q")
+                page.wait_for_function("document.querySelector('#icon-q').value !== ''")
                 page.fill("#icon-q", "telegram")
-                try: page.wait_for_selector("[data-icon='telegram']", timeout=5000)
-                except Exception: pass
+                page.wait_for_selector("[data-icon='telegram']", timeout=8000)
                 check(page.locator("[data-icon='telegram']").count() == 1, "la biblioteca de iconos encuentra Telegram")
                 page.click("#cover-url-open")
                 check(page.locator("#cover-url").is_visible(), "se puede pegar un enlace de imagen")
