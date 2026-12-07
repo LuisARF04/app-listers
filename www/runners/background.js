@@ -38,8 +38,17 @@ function send(list) {
   }
 }
 var HEADERS = { 'User-Agent': 'Lister-Android', Accept: 'application/json' };
-async function getJSON(url) { var r = await fetch(url, { headers: HEADERS }); if (!r.ok) throw new Error('http-' + r.status); return r.json(); }
-async function getText(url) { var r = await fetch(url, { headers: HEADERS }); if (!r.ok) throw new Error('http-' + r.status); return r.text(); }
+// El motor del teléfono puede rechazar las opciones de fetch: entonces se repite sin ellas.
+var plainFetch = false;
+async function get(url) {
+  if (!plainFetch) {
+    try { return await fetch(url, { method: 'GET', headers: HEADERS }); }
+    catch (e) { plainFetch = true; }
+  }
+  return fetch(url);
+}
+async function getJSON(url) { var r = await get(url); if (!r.ok) throw new Error('http-' + r.status); return r.json(); }
+async function getText(url) { var r = await get(url); if (!r.ok) throw new Error('http-' + r.status); return r.text(); }
 
 function parseDigital(html) {
   var out = [], date = null, m;

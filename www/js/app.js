@@ -13,7 +13,7 @@ import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
 import { refFromCover } from './details.js';
-import { releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, tabbarHtml, TABS } from './ui.js';
+import { listsView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, tabbarHtml, TABS } from './ui.js';
 import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, mergeCinema, platformName } from './estrenos.js';
 import { imdbPoster } from './covers.js';
 
@@ -71,9 +71,9 @@ function onHashChange() {
 }
 // Transición entre pantallas: entra deslizándose (adelante/atrás) o con un fundido (barra de abajo).
 function animateEnter(dir) {
-  app.classList.remove('fwd', 'back', 'tab');
+  app.classList.remove('anim-fwd', 'anim-back', 'anim-tab');
   void app.offsetWidth;
-  app.classList.add(dir);
+  app.classList.add(`anim-${dir}`);
   scrollTo(0, 0);
 }
 // Barra de abajo, siempre visible; marca la sección en la que estás.
@@ -239,6 +239,9 @@ async function refreshEpisodes() {
 
 // Estrenos del mes: se descargan por partes (películas, digital, series) y se pintan según llegan.
 let estrenosLoading = null;
+let estrenosPending = {};
+const TAB_SOURCES = { todo: ['films', 'wiki', 'digital', 'series'], series: ['series'], plataformas: ['films'], digital: ['digital'], cines: ['films', 'wiki'] };
+const tabLoading = (tab) => !!estrenosLoading && TAB_SOURCES[tab].some((k) => estrenosPending[k]);
 let estrenosPaint = () => {};
 function loadEstrenos({ force = false } = {}) {
   const { key } = monthRange();
@@ -251,15 +254,20 @@ function loadEstrenos({ force = false } = {}) {
   if (e?.month === key && e.pk === pk) Object.assign(next, { series: e.series, platform: e.platform, cinema: e.cinema, digital: e.digital });
   ctx.estrenos = next;
   const save = () => store.setMeta('estrenos', ctx.estrenos);
+  // Qué fuentes siguen cargando, para que cada pestaña muestre lo suyo sin esperar a las demás.
+  const pending = (estrenosPending = { films: true, wiki: true, digital: true, series: true });
+  const done = (k) => (p) => p.finally(() => { pending[k] = false; estrenosPaint(); });
   const parts = [
-    monthlyFilms(fetcher, ctx.platforms).then((r) => { next.platform = r.platform; next.cinemaWd = r.cinema; next.cinema = mergeCinema(next.cinemaWiki ?? [], r.cinema, r.platform); estrenosPaint(); }),
-    monthlyCinemaWiki(fetcher).then((r) => { next.cinemaWiki = r; next.cinema = mergeCinema(r, next.cinemaWd ?? [], next.platform ?? []); estrenosPaint(); }),
-    monthlyDigital(fetcher).then((r) => { next.digital = r; estrenosPaint(); }),
-    monthlySeries(fetcher, ctx.platforms, Date.now(), next.dayCache).then((r) => { next.series = r; estrenosPaint(); }),
+    done('films')(monthlyFilms(fetcher, ctx.platforms, Date.now(), { minLinks: 25 }).then((r) => { next.platform = r.platform; next.cinemaWd = r.cinema; next.cinema = mergeCinema(next.cinemaWiki ?? [], r.cinema, r.platform); })),
+    done('wiki')(monthlyCinemaWiki(fetcher, Date.now(), { bigOnly: true }).then((r) => { next.cinemaWiki = r; next.cinema = mergeCinema(r, next.cinemaWd ?? [], next.platform ?? []); })),
+    done('digital')(monthlyDigital(fetcher).then((r) => { next.digital = r; })),
+    done('series')(monthlySeries(fetcher, ctx.platforms, Date.now(), next.dayCache).then((r) => { next.series = r; })),
   ];
+  const SOURCES = ['Películas de plataformas y cines (Wikidata)', 'Cines de EE. UU. (Wikipedia)', 'Digital (DVDsReleaseDates)', 'Series (TVMaze)'];
   estrenosLoading = Promise.allSettled(parts).then(async (rs) => {
     next.complete = rs.every((r) => r.status === 'fulfilled');
     next.failed = rs.filter((r) => r.status === 'rejected').length;
+    next.errors = rs.map((r, i) => (r.status === 'rejected' ? `${SOURCES[i]}: ${r.reason?.message ?? 'no respondió'}` : null)).filter(Boolean);
     await save();
     // Pósters de las películas (IMDb), poco a poco.
     for (const f of [...next.platform, ...next.cinema].filter((x) => x.imdb && !x.poster).slice(0, 80)) {
@@ -795,10 +803,13 @@ function routeInner() {
         ? [['Series y temporadas nuevas', all.series], ['En plataformas', all.plataformas], ['En digital', all.digital], ['En cines', all.cines]]
         : [[ESTRENO_TABS.find(([v]) => v === st.tab)[1], all[st.tab]]];
       const flat = secs.flatMap(([, l]) => l);
-      if (!flat.length && estrenosLoading) { out.innerHTML = '<p class="empty">Buscando estrenos…</p>'; return; }
+      const loadingTab = tabLoading(st.tab);
+      if (!flat.length && loadingTab) { out.innerHTML = '<p class="empty">Buscando estrenos…</p>'; return; }
       const y = scrollY;
       out.innerHTML = estrenosListHtml(secs, resultStates(flat.map(estrenoToResult)), fmtDate, today)
-        + (estrenosLoading ? '<p class="empty">Buscando más estrenos…</p>' : ctx.estrenos?.failed ? '<p class="empty">Algunas fuentes no respondieron. Vuelve a entrar más tarde.</p>' : '');
+        + (loadingTab ? '<p class="empty">Buscando más estrenos…</p>' : !estrenosLoading && ctx.estrenos?.errors?.length
+          ? `<div class="srcerr"><b>No respondieron:</b>${ctx.estrenos.errors.map((e) => `<small>${esc(e)}</small>`).join('')}<button class="btn ghost" id="est-retry">Reintentar</button></div>` : '');
+      out.querySelector('#est-retry')?.addEventListener('click', () => { loadEstrenos({ force: true }).catch(() => {}); paint(); });
       scrollTo(0, y);
     };
     estrenosPaint = paint;
@@ -835,6 +846,8 @@ function routeInner() {
       paintCovers(app);
     });
     return;
+  } else if (h === '#/ajustes/listados') {
+    app.innerHTML = listsView(ctx.collections);
   } else if (h.startsWith('#/ajustes')) {
     app.innerHTML = settingsView({ ...ctx, version: ctx.version, health: ctx.health, removedCount: ctx.overrides?.deleted?.length ?? 0, platformsAll: PLATFORMS });
     app.querySelector('.plats')?.addEventListener('click', async (e) => {
@@ -853,9 +866,10 @@ function routeInner() {
       ctx.coverCounts = { con: rows.filter((r) => r.state === 'descargada' || r.state === 'manual').length, total: rows.length };
       el.textContent = `${ctx.coverCounts.con} de ${ctx.coverCounts.total} con carátula`;
     });
-    store.countDetails().then((n) => {
+    const detItems = allItems().filter((i) => i.kind !== 'tool' && !i.wanted);
+    store.countDetails(new Set(detItems.map((i) => i.id))).then((n) => {
       const el = document.getElementById('det-progress');
-      if (el) el.textContent = `${n} de ${allItems().filter((i) => i.kind !== 'tool').length} títulos con ficha descargada`;
+      if (el) el.textContent = `${n} de ${detItems.length} títulos con ficha descargada`;
     });
     app.querySelectorAll('[data-theme-opt]').forEach((b) => {
       b.onclick = async () => { ctx.theme = b.dataset.themeOpt; applyTheme(); await store.setTheme(ctx.theme); route(); };

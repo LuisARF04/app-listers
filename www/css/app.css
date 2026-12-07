@@ -296,3 +296,18 @@ main>.gsearch{top:0}
 .crow{transition:transform .14s var(--ease),opacity .14s}
 
 @media (prefers-reduced-motion:reduce){#app.fwd,#app.back,#app.tbi{animation:none}.btn:active,.chip:active,.tbi:active,.lrow:active,.crow:active,.pendlink:active{transform:none}}
+
+/* 1.1.9: un solo fondo, carátulas encima de las iniciales, barra fija */
+[hidden]{display:none!important}
+html,body{background:var(--bg);overflow-x:clip}
+#app{overflow-x:clip}
+.poster img{z-index:1}
+.poster:has(img) .init{display:none}
+.dbadge{z-index:3}
+#notif-last{white-space:normal;overflow-wrap:anywhere}
+.rowlink{color:var(--fg);font-size:inherit}
+.rowlink .ico{color:var(--mute)}.rowlink .ico svg{width:18px;height:18px}
+.srcerr{margin:18px 0;padding:12px 14px;border-radius:var(--r);background:var(--surface);display:flex;flex-direction:column;gap:4px}
+.srcerr small{color:var(--mute)}
+.srcerr .btn{align-self:flex-start;margin-top:8px}
+.lede{overflow-wrap:anywhere}

@@ -367,13 +367,26 @@ function healthHtml(health = {}) {
   return lines.join('');
 }
 
-export function settingsView(o) {
-  const { theme, collections, progress, coverCounts, version, health, removedCount = 0 } = o;
+function loadedSummary(collections) {
+  const metas = COLLECTIONS.map((c) => collections[c.key]?.meta).filter(Boolean);
+  if (!metas.length) return 'Ninguno todavía';
+  const last = Math.max(...metas.map((m) => m.loadedAt));
+  return `${metas.length} de ${COLLECTIONS.length} colecciones · último el ${new Date(last).toLocaleDateString('es', { day: 'numeric', month: 'short' })}`;
+}
+// Ajustes → Listados cargados: qué archivo tiene cada colección y cuándo se cargó.
+export function listsView(collections) {
   const rows = COLLECTIONS.map((c) => {
     const m = collections[c.key]?.meta;
     const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
     return `<div class="row"><div>${esc(c.name)}<small>${m ? `${esc(m.fileName)} · ${esc(when)}` : 'Sin listado'}</small></div></div>`;
   }).join('');
+  return `${bar({ title: 'Listados cargados', back: '#/ajustes' })}<main>
+    <div class="group">${rows}</div>
+    <p class="foot">${loadButton('btn ghost')}</p></main>`;
+}
+
+export function settingsView(o) {
+  const { theme, collections, progress, coverCounts, version, health, removedCount = 0 } = o;
   const covers = coverCounts
     ? `${fmtN(coverCounts.con)} de ${fmtN(coverCounts.total)} con carátula${progress && progress.done < progress.total ? ' · buscando…' : ''}`
     : 'Calculando…';
@@ -387,7 +400,7 @@ export function settingsView(o) {
     <h2 class="sec">Catálogo</h2>
     <div class="group">
       <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
-      ${rows}
+      <a class="row rowlink" href="#/ajustes/listados" id="lists-link"><div>Listados cargados<small>${loadedSummary(collections)}</small></div>${icon('chev')}</a>
       ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
     </div>
     <h2 class="sec">Notificaciones</h2>

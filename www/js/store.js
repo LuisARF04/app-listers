@@ -100,7 +100,8 @@ export function createStore(kv) {
     async setDetails(id, d) { await kv.set(`det:${id}`, d); },
     async getDetails(id) { return (await kv.get(`det:${id}`)) ?? null; },
     async clearDetails(id) { await kv.del(`det:${id}`); },
-    async countDetails() { return (await kv.keys()).filter((k) => k.startsWith('det:')).length; },
+    // Solo cuenta fichas de títulos que siguen en el catálogo (no las de eliminados o de listados viejos).
+    async countDetails(ids = null) { return (await kv.keys()).filter((k) => k.startsWith('det:') && (!ids || ids.has(k.slice(4)))).length; },
     async getMeta(k, dflt = null) { return (await kv.get(`meta:${k}`)) ?? dflt; },
     async setMeta(k, v) { await kv.set(`meta:${k}`, v); },
     async getWanted() { return (await kv.get('wanted')) ?? []; },

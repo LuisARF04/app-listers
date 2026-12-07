@@ -99,3 +99,13 @@ test('runner: pide a GitHub con User-Agent y guarda la última revisión', async
   assert.equal(typeof st.at, 'number');
   assert.equal(st.sent, 0);
 });
+
+test('runner: si fetch no acepta opciones, repite la petición sin ellas', async () => {
+  const r = load({ [REL]: res({ tag_name: 'v1.3.0-1' }) }, Date.parse('2026-12-07T05:00:00Z'));
+  const orig = r.sandbox.fetch;
+  r.sandbox.fetch = async (url, o) => { if (o) throw new Error('Expected one argument'); return orig(url); };
+  await r.fire('sync', { version: '1.1.9', series: [], movies: [] });
+  const run = await r.fire('checkIn', {});
+  assert.equal(run.error, null);
+  assert.equal(r.sent.length, 1);
+});

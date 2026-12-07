@@ -18,6 +18,14 @@ export const PLATFORMS = [
   { key: 'movistar', name: 'Movistar Plus+', names: ['movistar plus+', 'movistar+', 'movistar plus'] },
   { key: 'mubi', name: 'MUBI', names: ['mubi'] },
 ];
+// Solo inglés, español y anime japonés (lo que interesa en Latinoamérica); fuera galas, deportes y noticias.
+const LANGS_OK = /^(english|spanish)$/i;
+export const langOk = (langs, isAnime) => {
+  const list = (Array.isArray(langs) ? langs : String(langs ?? '').split('|')).map((l) => l.trim()).filter(Boolean);
+  if (!list.length) return true;
+  return list.some((l) => LANGS_OK.test(l) || (/^japanese$/i.test(l) && isAnime));
+};
+const SKIP_TYPES = /^(award show|sports|news|talk show|variety)$/i;
 export const DEFAULT_PLATFORMS = ['netflix', 'prime', 'disney', 'hbo'];
 const BY_NAME = new Map(PLATFORMS.flatMap((p) => p.names.map((n) => [n, p.key])));
 export const platformOf = (name) => BY_NAME.get(String(name ?? '').trim().toLowerCase()) ?? null;
@@ -54,12 +62,16 @@ export async function monthlySeries(fetcher, platforms, now = Date.now(), cache 
             key: `tvmaze:${s.id}:s${e.season}`, kind: 'series', title: s.name, season: e.season, date: e.airdate ?? day,
             platform: platformOf(s.webChannel?.name) ?? platformOf(s.network?.name), newShow: e.season === 1,
             poster: s.image?.medium ?? s.image?.original ?? null, imdb: s.externals?.imdb ?? null, tvmaze: s.id,
-            year: Number(String(s.premiered ?? '').slice(0, 4)) || null, anime: /anime/i.test((s.genres ?? []).join(' ')) || s.type === 'Animation',
+            year: Number(String(s.premiered ?? '').slice(0, 4)) || null, anime: /anime/i.test((s.genres ?? []).join(' ')) || (s.type === 'Animation' && s.language === 'Japanese'),
+            language: s.language ?? null, type: s.type ?? null,
           };
         }).filter((x) => x.title && x.platform);
         if (day < today) cache[url] = list;
       }
-      for (const x of list) if (want.has(x.platform) && !out.has(x.key)) out.set(x.key, x);
+      for (const x of list) {
+        if (!want.has(x.platform) || out.has(x.key) || SKIP_TYPES.test(x.type ?? '') || !langOk(x.language ? [x.language] : [], x.anime)) continue;
+        out.set(x.key, x);
+      }
     }
   }
   return [...out.values()].sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
@@ -71,7 +83,7 @@ export async function monthlyFilms(fetcher, platforms, now = Date.now(), { minLi
   const { start, next } = monthRange(now);
   const S = `"${start}T00:00:00Z"^^xsd:dateTime`, E = `"${next}T00:00:00Z"^^xsd:dateTime`;
   // Fecha con precisión de día en este mes; y ninguna fecha anterior conocida (al menos de mes), sin contar las descartadas.
-  const sparql = `SELECT ?f ?fLabel ?first ?imdb ?links (GROUP_CONCAT(DISTINCT ?dl; separator="|") AS ?dists) WHERE {
+  const sparql = `SELECT ?f ?fLabel ?first ?imdb ?links (GROUP_CONCAT(DISTINCT ?dl; separator="|") AS ?dists) (GROUP_CONCAT(DISTINCT ?ll; separator="|") AS ?langs) (GROUP_CONCAT(DISTINCT ?gl; separator="|") AS ?genres) WHERE {
     ?f wdt:P31 wd:Q11424 ; wikibase:sitelinks ?links ; p:P577 ?st .
     ?st psv:P577 ?tv ; wikibase:rank ?rk . ?tv wikibase:timeValue ?first ; wikibase:timePrecision ?pr .
     FILTER(?pr >= 11 && ?first >= ${S} && ?first < ${E} && ?rk != wikibase:DeprecatedRank)
@@ -79,6 +91,8 @@ export async function monthlyFilms(fetcher, platforms, now = Date.now(), { minLi
       FILTER(?p2 >= 10 && ?e < ${S} && ?r2 != wikibase:DeprecatedRank) }
     OPTIONAL { ?f wdt:P345 ?imdb }
     OPTIONAL { { ?f wdt:P750 ?d } UNION { ?f wdt:P449 ?d } ?d rdfs:label ?dl . FILTER(LANG(?dl) = "en") }
+    OPTIONAL { ?f wdt:P364 ?l . ?l rdfs:label ?ll . FILTER(LANG(?ll) = "en") }
+    OPTIONAL { ?f wdt:P136 ?g . ?g rdfs:label ?gl . FILTER(LANG(?gl) = "en") }
     SERVICE wikibase:label { bd:serviceParam wikibase:language "es,en". ?f rdfs:label ?fLabel . }
   } GROUP BY ?f ?fLabel ?first ?imdb ?links LIMIT 800`;
   const j = await req(fetcher, `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`);
@@ -90,6 +104,9 @@ export async function monthlyFilms(fetcher, platforms, now = Date.now(), { minLi
     if (!id || !date || !title || /^Q\d+$/.test(title)) continue;
     const prev = films.get(id);
     const dists = (b.dists?.value ?? '').split('|').filter(Boolean);
+    const langs = (b.langs?.value ?? '').split('|').filter(Boolean);
+    const anime = /anime/i.test(b.genres?.value ?? '');
+    if (!langOk(langs, anime)) continue;
     if (prev && prev.date <= date) { prev.dists = [...new Set([...prev.dists, ...dists])]; continue; }
     films.set(id, { key: b.imdb?.value ? `imdb:${b.imdb.value}` : `wd:${id.split('/').pop()}`, kind: 'movie', title, date, year: Number(date.slice(0, 4)),
       imdb: b.imdb?.value ?? null, links: Number(b.links?.value) || 0, dists: [...new Set([...(prev?.dists ?? []), ...dists])] });
@@ -117,37 +134,45 @@ export async function monthlyDigital(fetcher, now = Date.now()) {
 
 // Wikipedia en inglés: «List of American films of AAAA», tabla con el mes en letras sueltas y el día en negrita.
 const MON3 = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const MONTHS_EN = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
+// Grandes estudios de EE. UU. (para «solo los grandes estrenos»).
+const BIG_STUDIOS = /walt disney|disney|marvel studios|lucasfilm|pixar|20th century|warner bros|dc studios|new line|universal pictures|illumination|dreamworks animation|paramount pictures|paramount animation|columbia pictures|sony pictures|screen gems|tristar|lionsgate|legendary|amazon mgm|metro-goldwyn-mayer|skydance|focus features|blumhouse/i;
+const monthFromCell = (line) => {
+  const text = line.slice(line.lastIndexOf('|') + 1).replace(/<br\s*\/?>/gi, '').replace(/\{\{[^}]*\}\}/g, '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  if (!text) return -1;
+  const full = MONTHS_EN.findIndex((m) => text.startsWith(m));
+  return full >= 0 ? full : MON3.indexOf(text.slice(0, 3));
+};
 export function parseUsFilmList(wikitext, year) {
   const out = [];
   let month = null, day = null;
   for (const row of String(wikitext).split(/\n\|-/)) {
     for (const line of row.split('\n')) {
-      if (!line.startsWith('!') || !/<br\s*\/?>/i.test(line)) continue;
-      const letters = line.slice(line.lastIndexOf('|') + 1).replace(/<br\s*\/?>/gi, '').replace(/[^A-Za-z]/g, '').toUpperCase();
-      const mi = MON3.indexOf(letters.slice(0, 3));
+      if (!line.startsWith('!')) continue;
+      const mi = monthFromCell(line);
       if (mi >= 0) { month = mi + 1; day = null; }
     }
-    const d = /'''\s*(\d{1,2})\s*'''/.exec(row);
+    const d = /'''\s*(\d{1,2})\s*'''/.exec(row) ?? /^\|(?:[^|\n]*\|)?\s*(\d{1,2})\s*$/m.exec(row);
     if (d) day = Number(d[1]);
     const rest = row.replace(/'''\s*\d{1,2}\s*'''/g, '');
-    let title = null, page = null;
+    let title = null, page = null, after = rest;
     const link = /''\[\[([^\]|]+)(?:\|([^\]]+))?\]\]''/.exec(rest);
-    if (link) { page = link[1].trim(); title = (link[2] ?? link[1].replace(/\s*\([^)]*\)$/, '')).trim(); }
+    if (link) { page = link[1].trim(); title = (link[2] ?? link[1].replace(/\s*\([^)]*\)$/, '')).trim(); after = rest.slice(link.index + link[0].length); }
     else {
       const plain = /(?:^|\|)\s*''([^'\n[\]{}|]{2,})''/m.exec(rest);
-      if (plain) title = plain[1].trim();
+      if (plain) { title = plain[1].trim(); after = rest.slice(plain.index + plain[0].length); }
     }
-    if (title && month && day) out.push({ title, page, date: `${year}-${pad(month)}-${pad(day)}` });
+    if (title && month && day) out.push({ title, page, date: `${year}-${pad(month)}-${pad(day)}`, big: BIG_STUDIOS.test(after.split('\n')[0]) });
   }
   return out;
 }
 
-export async function monthlyCinemaWiki(fetcher, now = Date.now()) {
+export async function monthlyCinemaWiki(fetcher, now = Date.now(), { bigOnly = false } = {}) {
   const { start, next } = monthRange(now);
   const year = start.slice(0, 4);
   const j = await req(fetcher, `https://en.wikipedia.org/w/api.php?action=parse&page=List_of_American_films_of_${year}&prop=wikitext&format=json&formatversion=2&origin=*`);
   const text = typeof j?.parse?.wikitext === 'string' ? j.parse.wikitext : j?.parse?.wikitext?.['*'] ?? '';
-  const films = parseUsFilmList(text, year).filter((x) => x.date >= start && x.date < next);
+  const films = parseUsFilmList(text, year).filter((x) => x.date >= start && x.date < next && (!bigOnly || x.big));
   // Nombre en español e ID de IMDb desde Wikidata, de 50 en 50.
   const byPage = new Map();
   const pages = [...new Set(films.map((x) => x.page).filter(Boolean))];
