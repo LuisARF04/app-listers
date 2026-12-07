@@ -2,21 +2,21 @@
 // este mes en plataformas o en cines (Wikidata) y estrenos digitales (DVDsReleaseDates).
 // Solo estrenos de verdad: una película antigua que llega a una plataforma no cuenta.
 import { req } from './covers.js';
-import { fetchDigitalList } from './releases.js';
+import { fetchDigitalList, getText } from './releases.js';
 
 export const PLATFORMS = [
-  { key: 'netflix', name: 'Netflix', names: ['netflix'] },
-  { key: 'prime', name: 'Prime Video', names: ['prime video', 'amazon prime video', 'amazon', 'amazon studios', 'amazon mgm studios'] },
-  { key: 'disney', name: 'Disney+', names: ['disney+', 'disney plus', 'star+'] },
-  { key: 'hbo', name: 'HBO Max', names: ['hbo max', 'max', 'hbo'] },
-  { key: 'apple', name: 'Apple TV+', names: ['apple tv+', 'apple tv', 'apple tv plus', 'apple original films'] },
-  { key: 'paramount', name: 'Paramount+', names: ['paramount+', 'paramount plus'] },
-  { key: 'crunchyroll', name: 'Crunchyroll', names: ['crunchyroll'] },
-  { key: 'hulu', name: 'Hulu', names: ['hulu'] },
-  { key: 'peacock', name: 'Peacock', names: ['peacock'] },
-  { key: 'vix', name: 'ViX', names: ['vix', 'vix+'] },
-  { key: 'movistar', name: 'Movistar Plus+', names: ['movistar plus+', 'movistar+', 'movistar plus'] },
-  { key: 'mubi', name: 'MUBI', names: ['mubi'] },
+  { key: 'netflix', name: 'Netflix', names: ['netflix'], wd: ['Netflix'] },
+  { key: 'prime', name: 'Prime Video', names: ['prime video', 'amazon prime video', 'amazon', 'amazon studios', 'amazon mgm studios'], wd: ['Amazon Prime Video', 'Prime Video'] },
+  { key: 'disney', name: 'Disney+', names: ['disney+', 'disney plus', 'star+'], wd: ['Disney+'] },
+  { key: 'hbo', name: 'HBO Max', names: ['hbo max', 'max', 'hbo'], wd: ['HBO Max', 'Max'] },
+  { key: 'apple', name: 'Apple TV+', names: ['apple tv+', 'apple tv', 'apple tv plus', 'apple original films'], wd: ['Apple TV+', 'Apple TV'] },
+  { key: 'paramount', name: 'Paramount+', names: ['paramount+', 'paramount plus'], wd: ['Paramount+'] },
+  { key: 'crunchyroll', name: 'Crunchyroll', names: ['crunchyroll'], wd: ['Crunchyroll'] },
+  { key: 'hulu', name: 'Hulu', names: ['hulu'], wd: ['Hulu'] },
+  { key: 'peacock', name: 'Peacock', names: ['peacock'], wd: ['Peacock'] },
+  { key: 'vix', name: 'ViX', names: ['vix', 'vix+'], wd: ['ViX'] },
+  { key: 'movistar', name: 'Movistar Plus+', names: ['movistar plus+', 'movistar+', 'movistar plus'], wd: ['Movistar Plus+'] },
+  { key: 'mubi', name: 'MUBI', names: ['mubi'], wd: ['Mubi', 'MUBI'] },
 ];
 // Solo inglés, español y anime japonés (lo que interesa en Latinoamérica); fuera galas, deportes y noticias.
 const LANGS_OK = /^(english|spanish)$/i;
@@ -82,19 +82,21 @@ export async function monthlySeries(fetcher, platforms, now = Date.now(), cache 
 export async function monthlyFilms(fetcher, platforms, now = Date.now(), { minLinks = 10 } = {}) {
   const { start, next } = monthRange(now);
   const S = `"${start}T00:00:00Z"^^xsd:dateTime`, E = `"${next}T00:00:00Z"^^xsd:dateTime`;
-  // Fecha con precisión de día en este mes; y ninguna fecha anterior conocida (al menos de mes), sin contar las descartadas.
+  // Consulta ligera: se parte de las plataformas (por su nombre) y no de todas las películas, que daba 504.
+  const names = PLATFORMS.filter((p) => platforms.includes(p.key)).flatMap((p) => p.wd ?? []).map((n) => `"${n}"@en`).join(' ');
+  if (!names) return { platform: [], cinema: [] };
   const sparql = `SELECT ?f ?fLabel ?first ?imdb ?links (GROUP_CONCAT(DISTINCT ?dl; separator="|") AS ?dists) (GROUP_CONCAT(DISTINCT ?ll; separator="|") AS ?langs) (GROUP_CONCAT(DISTINCT ?gl; separator="|") AS ?genres) WHERE {
-    ?f wdt:P31 wd:Q11424 ; wikibase:sitelinks ?links ; p:P577 ?st .
-    ?st psv:P577 ?tv ; wikibase:rank ?rk . ?tv wikibase:timeValue ?first ; wikibase:timePrecision ?pr .
-    FILTER(?pr >= 11 && ?first >= ${S} && ?first < ${E} && ?rk != wikibase:DeprecatedRank)
-    FILTER NOT EXISTS { ?f p:P577 ?s2 . ?s2 psv:P577 ?t2 ; wikibase:rank ?r2 . ?t2 wikibase:timeValue ?e ; wikibase:timePrecision ?p2 .
-      FILTER(?p2 >= 10 && ?e < ${S} && ?r2 != wikibase:DeprecatedRank) }
+    VALUES ?dl { ${names} }
+    ?d rdfs:label ?dl .
+    { ?f wdt:P750 ?d } UNION { ?f wdt:P449 ?d }
+    ?f wdt:P31 wd:Q11424 ; wdt:P577 ?first ; wikibase:sitelinks ?links .
+    FILTER(?first >= ${S} && ?first < ${E})
+    FILTER NOT EXISTS { ?f wdt:P577 ?e . FILTER(?e < ${S}) }
     OPTIONAL { ?f wdt:P345 ?imdb }
-    OPTIONAL { { ?f wdt:P750 ?d } UNION { ?f wdt:P449 ?d } ?d rdfs:label ?dl . FILTER(LANG(?dl) = "en") }
     OPTIONAL { ?f wdt:P364 ?l . ?l rdfs:label ?ll . FILTER(LANG(?ll) = "en") }
     OPTIONAL { ?f wdt:P136 ?g . ?g rdfs:label ?gl . FILTER(LANG(?gl) = "en") }
     SERVICE wikibase:label { bd:serviceParam wikibase:language "es,en". ?f rdfs:label ?fLabel . }
-  } GROUP BY ?f ?fLabel ?first ?imdb ?links LIMIT 800`;
+  } GROUP BY ?f ?fLabel ?first ?imdb ?links LIMIT 400`;
   const j = await req(fetcher, `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`);
   const films = new Map();
   for (const b of j?.results?.bindings ?? []) {
@@ -119,7 +121,7 @@ export async function monthlyFilms(fetcher, platforms, now = Date.now(), { minLi
     if (plats.length) {
       const p = plats.find((x) => want.has(x));
       if (p) platform.push({ ...film, platform: p });
-    } else if (links >= minLinks) cinema.push({ ...film, platform: null });
+    }
   }
   const byDate = (a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title);
   return { platform: platform.sort(byDate), cinema: cinema.sort(byDate) };
@@ -162,7 +164,7 @@ export function parseUsFilmList(wikitext, year) {
       const plain = /(?:^|\|)\s*''([^'\n[\]{}|]{2,})''/m.exec(rest);
       if (plain) { title = plain[1].trim(); after = rest.slice(plain.index + plain[0].length); }
     }
-    if (title && month && day) out.push({ title, page, date: `${year}-${pad(month)}-${pad(day)}`, big: BIG_STUDIOS.test(after.split('\n')[0]) });
+    if (title && month && day) out.push({ title, page, date: `${year}-${pad(month)}-${pad(day)}`, big: BIG_STUDIOS.test(after) });
   }
   return out;
 }
@@ -186,7 +188,7 @@ export async function monthlyCinemaWiki(fetcher, now = Date.now(), { bigOnly = f
   return films.map((x) => {
     const w = byPage.get(x.page) ?? {};
     const es = w.es && w.es !== x.title ? w.es : null;
-    return { key: w.imdb ? `imdb:${w.imdb}` : `wp:${x.page ?? x.title}`, kind: 'movie', title: es ?? x.title, alt: es ? [x.title] : [], date: x.date, year: Number(year), imdb: w.imdb ?? null, platform: null };
+    return { key: w.imdb ? `imdb:${w.imdb}` : `wp:${x.page ?? x.title}`, kind: 'movie', title: es ?? x.title, alt: es ? [x.title] : [], date: x.date, year: Number(year), imdb: w.imdb ?? null, platform: null, big: x.big };
   });
 }
 
@@ -202,4 +204,36 @@ export function mergeCinema(wiki, wd, platformFilms = []) {
     out.push(x);
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// DVDsReleaseDates «New Movies AAAA»: estrenos en cines de EE. UU. por semana, con póster.
+export function parseTheaterReleases(html) {
+  const BASE = 'https://www.dvdsreleasedates.com';
+  const abs = (u) => (u ? (u.startsWith('http') ? u : `${BASE}${u.startsWith('/') ? '' : '/'}${u}`) : null);
+  const posters = new Map();
+  for (const m of String(html).matchAll(/<a[^>]+href="([^"]*\/movies\/\d+\/[^"]+)"[^>]*>\s*<img[^>]+src="([^"]+)"/g)) posters.set(abs(m[1]), abs(m[2]));
+  const out = [];
+  let date = null;
+  const re = /Week of\s+([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})|<a[^>]+href="([^"]*\/movies\/\d+\/[^"]+)"[^>]*>([^<]{2,160})<\/a>/g;
+  for (const m of String(html).matchAll(re)) {
+    if (m[1]) { const mi = MONTHS_EN.indexOf(m[1].toUpperCase()); if (mi >= 0) date = `${m[3]}-${pad(mi + 1)}-${pad(Number(m[2]))}`; continue; }
+    const title = m[5].trim().replace(/&amp;/g, '&').replace(/&#0?39;/g, "'");
+    const url = abs(m[4]);
+    if (!date || !title || out.some((x) => x.url === url)) continue;
+    out.push({ title, date, url, poster: posters.get(url) ?? null });
+  }
+  return out;
+}
+export async function monthlyCinemaDvd(fetcher, now = Date.now()) {
+  const { start, next } = monthRange(now);
+  const html = await getText(fetcher, `https://www.dvdsreleasedates.com/new-movies-${start.slice(0, 4)}/`);
+  return (html ? parseTheaterReleases(html) : []).filter((x) => x.date >= start && x.date < next)
+    .map((x) => ({ key: `dvd:${x.url}`, kind: 'movie', title: x.title, date: x.date, year: Number(x.date.slice(0, 4)), imdb: null, poster: x.poster, platform: null }));
+}
+
+// Cines: DVDsReleaseDates + Wikipedia; si Wikipedia dice que una película es de un estudio pequeño, se quita.
+export function cinemaBigOnly(dvd, wikiAll, platformFilms = []) {
+  const small = new Set(wikiAll.filter((x) => !x.big).flatMap((x) => [x.title, ...(x.alt ?? [])]).map(norm));
+  const keepDvd = dvd.filter((x) => !small.has(norm(x.title)));
+  return mergeCinema([...keepDvd, ...wikiAll.filter((x) => x.big)], [], platformFilms);
 }

@@ -51,7 +51,7 @@ test('monthlyFilms: estreno real del mes, separado en plataformas y cines', asyn
   ] } }) : res({}));
   const r = await monthlyFilms(f, ['netflix'], NOW);
   assert.deepEqual(r.platform.map((x) => [x.title, x.platform, x.date]), [['Película Netflix', 'netflix', '2026-12-12']]);
-  assert.deepEqual(r.cinema.map((x) => x.title), ['Taquillazo']);
+  assert.deepEqual(r.cinema, [], 'los cines ya no salen de Wikidata (la consulta era muy pesada)');
 });
 
 test('monthlyDigital: lo que sale en digital este mes (DVDsReleaseDates)', async () => {
@@ -156,4 +156,36 @@ test('monthlyFilms: en plataformas solo inglés, español o anime japonés', asy
   const f = async () => res({ results: { bindings: [b('Q1', 'Polaca', 'Polish'), b('Q2', 'Americana', 'English'), b('Q3', 'Sin idioma', ''), b('Q4', 'Anime peli', 'Japanese', { genres: { value: 'anime film' } }), b('Q5', 'Japonesa', 'Japanese')] } });
   const r = await monthlyFilms(f, ['netflix'], NOW);
   assert.deepEqual(r.platform.map((x) => x.title).sort(), ['Americana', 'Anime peli', 'Sin idioma']);
+});
+
+import { parseTheaterReleases, monthlyCinemaDvd } from '../www/js/estrenos.js';
+const DVD_NEW = `<div><b>Week of December 4, 2026</b> (last week)</div>
+<a href="https://www.dvdsreleasedates.com/movies/12400/violent-night-2"><img src="/posters/110/V/Violent-Night-2-2026.jpg" alt="Violent Night 2"></a>
+<a class="title" href="https://www.dvdsreleasedates.com/movies/12400/violent-night-2">Violent Night 2</a>
+<div><b>Week of December 18, 2026</b> (next week)</div>
+<a href="/movies/11000/avengers-doomsday"><img src="https://www.dvdsreleasedates.com/images/movies/A/Avengers-Doomsday.jpg"></a>
+<a href="/movies/11000/avengers-doomsday">Avengers: Doomsday</a>
+<a href="/movies/11001/dune-part-three">Dune: Part Three</a>
+<div><b>Week of January 1, 2027</b></div>
+<a href="/movies/13000/next-year">Next Year Film</a>`;
+
+test('parseTheaterReleases: semanas de estreno en cines con póster', () => {
+  const r = parseTheaterReleases(DVD_NEW);
+  assert.deepEqual(r.map((x) => [x.title, x.date]), [['Violent Night 2', '2026-12-04'], ['Avengers: Doomsday', '2026-12-18'], ['Dune: Part Three', '2026-12-18'], ['Next Year Film', '2027-01-01']]);
+  assert.equal(r[0].poster, 'https://www.dvdsreleasedates.com/posters/110/V/Violent-Night-2-2026.jpg');
+  assert.equal(r[1].poster, 'https://www.dvdsreleasedates.com/images/movies/A/Avengers-Doomsday.jpg');
+  assert.equal(r[2].poster, null);
+});
+
+test('monthlyCinemaDvd: estrenos en cines de este mes (DVDsReleaseDates «New Movies»)', async () => {
+  const f = async (url) => (url === 'https://www.dvdsreleasedates.com/new-movies-2026/' ? res(DVD_NEW) : res('', 404));
+  const r = await monthlyCinemaDvd(f, NOW);
+  assert.deepEqual(r.map((x) => [x.title, x.date, x.kind]), [['Violent Night 2', '2026-12-04', 'movie'], ['Avengers: Doomsday', '2026-12-18', 'movie'], ['Dune: Part Three', '2026-12-18', 'movie']]);
+});
+
+import { cinemaBigOnly } from '../www/js/estrenos.js';
+test('cinemaBigOnly: quita las pequeñas según Wikipedia y no repite', () => {
+  const dvd = [{ title: 'Avengers: Doomsday', date: '2026-12-18' }, { title: 'Josephine', date: '2026-12-04' }, { title: 'Desconocida', date: '2026-12-11' }];
+  const wiki = [{ title: 'Vengadores: Doomsday', alt: ['Avengers: Doomsday'], date: '2026-12-18', big: true }, { title: 'Josephine', alt: [], date: '2026-12-04', big: false }, { title: 'Dune: Part Three', alt: [], date: '2026-12-18', big: true }];
+  assert.deepEqual(cinemaBigOnly(dvd, wiki).map((x) => x.title), ['Desconocida', 'Avengers: Doomsday', 'Dune: Part Three']);
 });

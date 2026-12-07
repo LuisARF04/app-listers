@@ -13,7 +13,7 @@ const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStar
 const monthIdx = (name) => MONTHS.indexOf(String(name).toLowerCase()) + 1;
 const addDays = (isoDate, n) => new Date(Date.parse(`${isoDate}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-async function getText(fetcher, url) {
+export async function getText(fetcher, url) {
   const r = await fetcher(url);
   if (r.status === 404) return null;
   if (!r.ok) throw Object.assign(new Error(`http-${r.status}`), { status: r.status });

@@ -14,7 +14,7 @@ import { checkForUpdate } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
 import { refFromCover } from './details.js';
 import { listsView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, tabbarHtml, TABS } from './ui.js';
-import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, mergeCinema, platformName } from './estrenos.js';
+import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, monthlyCinemaDvd, cinemaBigOnly, platformName } from './estrenos.js';
 import { imdbPoster } from './covers.js';
 
 const app = document.getElementById('app');
@@ -240,30 +240,32 @@ async function refreshEpisodes() {
 // Estrenos del mes: se descargan por partes (películas, digital, series) y se pintan según llegan.
 let estrenosLoading = null;
 let estrenosPending = {};
-const TAB_SOURCES = { todo: ['films', 'wiki', 'digital', 'series'], series: ['series'], plataformas: ['films'], digital: ['digital'], cines: ['films', 'wiki'] };
+const TAB_SOURCES = { todo: ['films', 'cine', 'wiki', 'digital', 'series'], series: ['series'], plataformas: ['films'], digital: ['digital'], cines: ['cine', 'wiki'] };
 const tabLoading = (tab) => !!estrenosLoading && TAB_SOURCES[tab].some((k) => estrenosPending[k]);
 let estrenosPaint = () => {};
 function loadEstrenos({ force = false } = {}) {
   const { key } = monthRange();
   const pk = [...ctx.platforms].sort().join(',');
   const e = ctx.estrenos;
-  if (!force && e && e.month === key && e.pk === pk && Date.now() - e.checkedAt < (e.complete ? HALF_DAY : 10 * 60 * 1000)) return Promise.resolve(e);
+  if (!force && e && e.v === 2 && e.month === key && e.pk === pk && Date.now() - e.checkedAt < (e.complete ? HALF_DAY : 10 * 60 * 1000)) return Promise.resolve(e);
   if (estrenosLoading) return estrenosLoading;
-  const next = { month: key, pk, checkedAt: Date.now(), dayCache: e?.month === key ? (e.dayCache ?? {}) : {}, series: [], platform: [], cinema: [], digital: [], complete: false };
+  const next = { v: 2, month: key, pk, checkedAt: Date.now(), dayCache: e?.month === key ? (e.dayCache ?? {}) : {}, series: [], platform: [], cinema: [], digital: [], complete: false };
   // Mientras llega lo nuevo se sigue viendo lo anterior de este mes.
   if (e?.month === key && e.pk === pk) Object.assign(next, { series: e.series, platform: e.platform, cinema: e.cinema, digital: e.digital });
   ctx.estrenos = next;
   const save = () => store.setMeta('estrenos', ctx.estrenos);
   // Qué fuentes siguen cargando, para que cada pestaña muestre lo suyo sin esperar a las demás.
-  const pending = (estrenosPending = { films: true, wiki: true, digital: true, series: true });
+  const pending = (estrenosPending = { films: true, cine: true, wiki: true, digital: true, series: true });
+  const cinemaNow = () => cinemaBigOnly(next.cinemaDvd ?? [], next.cinemaWiki ?? [], next.platform ?? []);
   const done = (k) => (p) => p.finally(() => { pending[k] = false; estrenosPaint(); });
   const parts = [
-    done('films')(monthlyFilms(fetcher, ctx.platforms, Date.now(), { minLinks: 25 }).then((r) => { next.platform = r.platform; next.cinemaWd = r.cinema; next.cinema = mergeCinema(next.cinemaWiki ?? [], r.cinema, r.platform); })),
-    done('wiki')(monthlyCinemaWiki(fetcher, Date.now(), { bigOnly: true }).then((r) => { next.cinemaWiki = r; next.cinema = mergeCinema(r, next.cinemaWd ?? [], next.platform ?? []); })),
+    done('films')(monthlyFilms(fetcher, ctx.platforms).then((r) => { next.platform = r.platform; next.cinema = cinemaNow(); })),
+    done('cine')(monthlyCinemaDvd(fetcher).then((r) => { next.cinemaDvd = r; next.cinema = cinemaNow(); })),
+    done('wiki')(monthlyCinemaWiki(fetcher, Date.now()).then((r) => { next.cinemaWiki = r; next.cinema = cinemaNow(); })),
     done('digital')(monthlyDigital(fetcher).then((r) => { next.digital = r; })),
     done('series')(monthlySeries(fetcher, ctx.platforms, Date.now(), next.dayCache).then((r) => { next.series = r; })),
   ];
-  const SOURCES = ['Películas de plataformas y cines (Wikidata)', 'Cines de EE. UU. (Wikipedia)', 'Digital (DVDsReleaseDates)', 'Series (TVMaze)'];
+  const SOURCES = ['Películas de plataformas (Wikidata)', 'Cines de EE. UU. (DVDsReleaseDates)', 'Cines de EE. UU. (Wikipedia)', 'Digital (DVDsReleaseDates)', 'Series (TVMaze)'];
   estrenosLoading = Promise.allSettled(parts).then(async (rs) => {
     next.complete = rs.every((r) => r.status === 'fulfilled');
     next.failed = rs.filter((r) => r.status === 'rejected').length;
