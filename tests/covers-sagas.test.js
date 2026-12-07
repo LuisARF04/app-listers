@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { findCoverUrl, searchTitles, _resetLocalCache } from '../www/js/covers.js';
+
+const res = (body, status = 200) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+const fake = (handler) => { const f = async (url, o) => { f.calls.push(url); return handler(decodeURIComponent(url), o) ?? res(null, 404); }; f.calls = []; return f; };
+const movie = (title, year, path, alt) => ({ id: 'x', kind: 'movie', collection: 'peliculas', title, year, path, altTitle: alt });
+
+test('searchTitles: sin «Movie 01», sin fansub y secuela con subtítulo', () => {
+  assert.deepEqual(searchTitles('Detective Conan Movie 01: The Time-Bombed Skyscraper'), ['Detective Conan: The Time-Bombed Skyscraper']);
+  assert.deepEqual(searchTitles('Detective Conan Movie 28 - El recuerdo del hombre de un solo ojo'), ['Detective Conan: El recuerdo del hombre de un solo ojo']);
+  assert.deepEqual(searchTitles('Misión Imposible 4 Protocolo Fantasma'), ['Misión Imposible: Protocolo Fantasma', 'Misión Imposible 4']);
+  assert.deepEqual(searchTitles('Misión Imposible 2'), []);
+  assert.deepEqual(searchTitles('Película 8 Apotoxin Fansub'), []);
+});
+
+test('Detective Conan: encuentra la carátula buscando sin «Movie 01»', async () => {
+  _resetLocalCache();
+  const f = fake((u) => (u.includes('media-imdb.com/suggestion/x/Detective Conan: The Time-Bombed Skyscraper')
+    ? res({ d: [{ id: 'tt0131925', l: 'Detective Conan: The Time Bombed Skyscraper', y: 1997, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/conan1._V1_.jpg' } }] })
+    : res({})));
+  const r = await findCoverUrl(movie('Detective Conan Movie 01: The Time-Bombed Skyscraper', 1997, ['Sagas', 'Detective Conan'], 'Película 8 Apotoxin Fansub'), f);
+  assert.match(r?.url ?? '', /conan1/);
+});
+
+test('saga: películas de la carpeta por su año dentro de la saga de Wikidata', async () => {
+  _resetLocalCache();
+  const f = fake((u) => {
+    if (u.includes('wbsearchentities') && u.includes('search=Misión Imposible&')) return res({ search: [{ id: 'Q1', label: 'Misión imposible', description: 'serie de películas' }] });
+    if (u.startsWith('https://query.wikidata.org/sparql')) return res({ results: { bindings: [
+      { f: { value: 'http://www.wikidata.org/entity/Q2' }, fLabel: { value: 'Misión imposible: protocolo fantasma' }, date: { value: '2011-12-07T00:00:00Z' }, imdb: { value: 'tt1229238' } },
+      { f: { value: 'http://www.wikidata.org/entity/Q3' }, fLabel: { value: 'Misión imposible: nación secreta' }, date: { value: '2015-07-23T00:00:00Z' }, imdb: { value: 'tt2381249' } }] } });
+    if (u.includes('media-imdb.com/suggestion/x/tt1229238')) return res({ d: [{ id: 'tt1229238', l: 'Mission: Impossible - Ghost Protocol', y: 2011, i: { imageUrl: 'https://m.media-amazon.com/images/M/ghost._V1_.jpg' } }] });
+    return res({});
+  });
+  const r = await findCoverUrl(movie('Misión Imposible 4 Protocolo Fantasma', 2011, ['Sagas', 'Misión Imposible']), f);
+  assert.match(r?.url ?? '', /ghost/);
+});
+
+test('programas: web oficial conocida → icono con alternativas', async () => {
+  _resetLocalCache();
+  const f = fake((u) => (u.endsWith('icon-slugs.json') ? res(['telegram']) : res({})));
+  const r = await findCoverUrl({ id: 'p', kind: 'program', collection: 'programas', title: 'IDM 6.43.2', path: [] }, f);
+  assert.equal(r?.url, 'https://www.internetdownloadmanager.com/apple-touch-icon.png');
+  assert.deepEqual(r?.alts, ['https://icon.horse/icon/internetdownloadmanager.com', 'https://icons.duckduckgo.com/ip3/internetdownloadmanager.com.ico']);
+});

@@ -32,6 +32,68 @@ const PROGRAM_ALIASES = {
   protonvpn: 'Proton VPN', trafficmonitor: 'TrafficMonitor', opencodec: 'OpenCodec', microsoftoffice: 'Microsoft Office',
   dolbyaudio: 'Dolby Atmos', drawio: 'draw.io', microsoftwindows: 'Microsoft Windows', mkvtoolnix: 'MKVToolNix',
 };
+// Webs oficiales de programas que no están en la biblioteca de iconos: su icono para móviles o el favicon.
+const PROGRAM_SITES = {
+  'DB Browser for SQLite': 'https://sqlitebrowser.org', 'Dolby Atmos': 'https://www.dolby.com', 'DriverPack Solution': 'https://driverpack.io',
+  'ESET NOD32 Antivirus': 'https://www.eset.com', 'Internet Download Manager': 'https://www.internetdownloadmanager.com',
+  '.NET Framework': 'https://dotnet.microsoft.com', DirectX: 'https://www.microsoft.com', PotPlayer: 'https://potplayer.tv',
+  Psiphon: 'https://psiphon.ca', 'Total Commander': 'https://www.ghisler.com', Windscribe: 'https://windscribe.com',
+  OpenCodec: 'https://www.opencodec.org', 'Proton VPN': 'https://protonvpn.com', JDownloader: 'https://jdownloader.org',
+};
+// Programas que viven en GitHub o en Steam: avatar del autor o portada de la tienda.
+const PROGRAM_IMAGES = {
+  'Nx Nand Manager': 'https://github.com/eliboa.png?size=256', TrafficMonitor: 'https://github.com/zhongyang219.png?size=256',
+  'Lossless Scaling': 'https://cdn.cloudflare.steamstatic.com/steam/apps/993090/library_600x900.jpg',
+};
+export function siteIcons(site) {
+  const u = new URL(site);
+  const domain = u.hostname.replace(/^www\./, '');
+  return { url: `${u.origin}/apple-touch-icon.png`, alts: [`https://icon.horse/icon/${domain}`, `https://icons.duckduckgo.com/ip3/${domain}.ico`] };
+}
+
+// Otras formas de buscar el mismo título: sin «Movie 01»/«Película 1», y una secuela «Nombre 4 Subtítulo» como «Nombre: Subtítulo».
+export function searchTitles(title) {
+  const t = String(title ?? '').trim();
+  if (/\b(fansub|apotoxin|aptx)\b/i.test(t)) return [];
+  const m = /^(.*?\S)\s+(?:Movie|Pel[ií]cula|Film)\s+\d{1,3}\s*(?:[:\-–_]\s*)?(\S.*)$/i.exec(t);
+  if (m) return [`${m[1]}: ${m[2]}`];
+  const s = /^(.*?[A-Za-zÀ-ÿ])\s+(\d{1,2})\s+([A-Za-zÀ-ÿ].*)$/.exec(t);
+  if (s && !/^(de|of|y|and|del|la|el)\b/i.test(s[3])) return [`${s[1]}: ${s[3].replace(/^[-:]\s*/, '')}`, `${s[1]} ${s[2]}`];
+  return [];
+}
+
+// Películas de una saga en Wikidata (con su ID de IMDb y fecha). Una consulta por saga y sesión.
+const sagaCache = new Map();
+export const sagaName = (n) => String(n).replace(/^(saga|colecci[oó]n|trilog[ií]a|franquicia)\s+(de\s+)?/i, '').replace(/\s*[([].*$/, '').trim();
+export function sagaFilms(name, fetcher) {
+  if (!sagaCache.has(name)) {
+    const p = (async () => {
+      const W = 'https://www.wikidata.org/w/api.php?';
+      const s = await req(fetcher, `${W}action=wbsearchentities&search=${q(name)}&language=es&uselang=es&type=item&limit=7&format=json&origin=*`);
+      const saga = (s?.search ?? []).find((h) => /serie de pel[ií]culas|saga|franquicia|film series|trilog[ií]a|tetralog|colecci[oó]n de pel[ií]culas|universo cinematogr/i.test(h.description ?? ''));
+      if (!saga) return { found: false, films: [] };
+      const sparql = `SELECT ?f ?fLabel ?date ?imdb WHERE { { ?f wdt:P179 wd:${saga.id} } UNION { wd:${saga.id} wdt:P527 ?f } ?f wdt:P31/wdt:P279* wd:Q11424 . OPTIONAL { ?f wdt:P577 ?date } OPTIONAL { ?f wdt:P345 ?imdb } SERVICE wikibase:label { bd:serviceParam wikibase:language "es,en". } } LIMIT 120`;
+      const j = await req(fetcher, `https://query.wikidata.org/sparql?format=json&query=${q(sparql)}`);
+      const films = new Map();
+      for (const b of j?.results?.bindings ?? []) {
+        const id = b.f?.value;
+        const date = b.date?.value?.slice(0, 10) ?? null;
+        const prev = films.get(id);
+        if (!prev || (date && (!prev.date || date < prev.date))) films.set(id, { title: b.fLabel?.value, date, imdb: b.imdb?.value ?? prev?.imdb ?? null });
+      }
+      return { found: true, films: [...films.values()].filter((f) => f.title && !/^Q\d+$/.test(f.title)).map((f) => ({ ...f, year: f.date ? Number(f.date.slice(0, 4)) : null })) };
+    })();
+    sagaCache.set(name, p);
+    p.catch(() => sagaCache.delete(name));
+  }
+  return sagaCache.get(name);
+}
+export async function imdbPoster(fetcher, imdb) {
+  const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${imdb}.json`);
+  const img = (j?.d ?? []).find((d) => d.id === imdb)?.i?.imageUrl ?? j?.d?.[0]?.i?.imageUrl;
+  return img ? img.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg') : null;
+}
+
 const JUNK = /^(setup\d*|installer|install|x64|x86|amd64|arm64|win64|win32|64|32|bit|build|portable|full|final)$/i;
 export function programSearchName(title) {
   const words = String(title)
@@ -53,7 +115,7 @@ function loadLocal(fetcher, path) {
   }
   return localCache.get(path);
 }
-export const _resetLocalCache = () => localCache.clear();
+export const _resetLocalCache = () => { localCache.clear(); sagaCache.clear(); };
 const compact = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[™®©]/g, '').replace(/[^a-z0-9]/g, '');
 
 const SOURCES = {
@@ -101,7 +163,7 @@ const SOURCES = {
       const [file, site] = await Promise.all([claim(h.id, 'P154'), claim(h.id, 'P856')]);
       if (file) out.push({ ref: h.id, title: h.label, year: null, url: `https://commons.wikimedia.org/wiki/Special:FilePath/${q(String(file).replace(/ /g, '_'))}?width=256`, source: 'wikidata' });
       // Sin logo guardado: el icono que la web oficial del programa ofrece para móviles.
-      else if (site) { try { out.push({ ref: h.id, title: h.label, year: null, url: `${new URL(site).origin}/apple-touch-icon.png`, source: 'wikidata' }); } catch { /* web mal escrita */ } }
+      else if (site) { try { out.push({ ref: h.id, title: h.label, year: null, ...siteIcons(site), source: 'wikidata' }); } catch { /* web mal escrita */ } }
     }
     return out;
   },
@@ -179,6 +241,23 @@ const SOURCES = {
     return (j?.response?.docs ?? [])
       .map((d) => ({ title: d.title, year: yearOf(d.dates_released_dts?.[0]), url: d.image_url_sq_s ?? d.image_url, source: 'eshop' }))
       .filter((c) => c.url);
+  },
+  // Programas con web oficial conocida (o en GitHub/Steam) que no están en la biblioteca de iconos.
+  async sitio(item) {
+    const name = programSearchName(item.title);
+    if (PROGRAM_IMAGES[name]) return [{ title: name, year: null, url: PROGRAM_IMAGES[name], source: 'sitio' }];
+    return PROGRAM_SITES[name] ? [{ title: name, year: null, ...siteIcons(PROGRAM_SITES[name]), source: 'sitio' }] : [];
+  },
+  // Película dentro de la carpeta de una saga: se busca la saga en Wikidata y se toma la película de ese año.
+  async saga(item, fetcher) {
+    const seg = item.path?.[item.path.length - 1];
+    if (item.kind !== 'movie' || !item.year || !seg || /^\d{4}/.test(seg)) return [];
+    const { films } = await sagaFilms(sagaName(seg), fetcher);
+    const same = films.filter((f) => f.year === item.year && f.imdb);
+    const f = same.length > 1 ? same.find((x) => titleMatches(item, { title: x.title })) : same[0];
+    if (!f) return [];
+    const url = await imdbPoster(fetcher, f.imdb);
+    return url ? [{ title: item.matchTitle ?? item.title, year: item.year, url, source: 'saga' }] : [];
   },
   // Programas: iconos a color de dashboard-icons (servidos por jsDelivr), por el nombre limpio del programa.
   async iconos(item, fetcher) {
@@ -267,9 +346,9 @@ export function coverTiersFor(item) {
     if (item.collection === 'animes') return [['anilist', 'kitsu', 'shikimori'], ['puente', 'puente-es'], ['wikipedia']];
     return item.collection === 'novelas' ? [['ecured', 'puente', 'puente-es'], ['wikipedia-es', 'tvmaze', 'imdb']] : [['puente', 'puente-es', 'tvmaze', 'imdb'], ['wikipedia-es', 'wikipedia']];
   }
-  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb'], ['wikipedia-es', 'wikipedia']];
+  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb', 'saga'], ['wikipedia-es', 'wikipedia']];
   if (item.kind === 'game') return [['switch'], ['eshop', 'wikipedia', 'imdb'], ['wikipedia-es']];
-  if (item.kind === 'program') return [['iconos'], ['wikidata']];
+  if (item.kind === 'program') return [['iconos', 'sitio'], ['wikidata']];
   return [];
 }
 
@@ -328,7 +407,10 @@ function attemptsFor(item) {
   // «Marvel One-Shot: Item 47»: los cortos se conocen por su nombre sin el prefijo.
   const short = String(item.title).replace(/^\s*Marvel One[- ]?Shots?\s*:\s*/i, '');
   if (short !== item.title && short) list.push({ ...item, title: short, matchTitle: short });
-  if (item.altTitle) list.push({ ...item, title: item.altTitle });
+  for (const t of searchTitles(item.title)) list.push({ ...item, title: t, matchTitle: t });
+  const alt = item.altTitle && !/\b(fansub|apotoxin|aptx)\b/i.test(item.altTitle) ? item.altTitle : null;
+  if (alt) list.push({ ...item, title: alt });
+  for (const t of alt ? searchTitles(alt) : []) list.push({ ...item, title: t, matchTitle: t });
   const hint = folderHint(item);
   if (hint) list.push({ ...item, title: `${item.title} ${hint}`, matchTitle: item.title });
   return list;
@@ -363,7 +445,7 @@ async function findCoverUrlFor(item, fetcher, { skip, onResult } = {}) {
       const hit = pick(r.list, item);
       if (hit) {
         onResult?.(r.name, 'ok');
-        return hit.ref ? { url: hit.url, source: r.name, ref: hit.ref } : { url: hit.url, source: r.name };
+        return { url: hit.url, source: r.name, ...(hit.ref ? { ref: hit.ref } : {}), ...(hit.alts ? { alts: hit.alts } : {}) };
       }
       onResult?.(r.name, 'empty');
     }
@@ -430,6 +512,8 @@ export async function testSources(fetcher) {
     eshop: { collection: 'juegos', kind: 'game', title: 'Mario Kart 8 Deluxe' },
     ecured: { collection: 'novelas', kind: 'series', title: 'Los Hijos de Pandora' },
     'wikipedia-es': { collection: 'novelas', kind: 'series', title: 'Tierra Brava' },
+    sitio: { collection: 'programas', kind: 'program', title: 'PotPlayer' },
+    saga: { collection: 'peliculas', kind: 'movie', title: 'Misión Imposible 4', year: 2011, path: ['Sagas', 'Misión Imposible'] },
   };
   // Switch e iconos buscan en índices de la propia app: lo que se prueba es si llegan sus imágenes.
   const probe = {
@@ -506,8 +590,12 @@ export function createCoverQueue({
     } catch { return; } // sin red o límite repetido: se reintenta en otra ocasión
     let cover;
     if (r.found) {
-      try { cover = { blob: await imageLoader(r.found.url, item), source: r.found.source, ...(r.found.ref ? { ref: r.found.ref } : {}) }; }
-      catch { return; } // imagen rota: no se guarda nada
+      let blob = null;
+      for (const url of [r.found.url, ...(r.found.alts ?? [])]) {
+        try { blob = await imageLoader(url, item); break; } catch { /* siguiente alternativa */ }
+      }
+      if (!blob) return; // imagen rota: no se guarda nada
+      cover = { blob, source: r.found.source, ...(r.found.ref ? { ref: r.found.ref } : {}) };
     } else {
       cover = r.errored ? { blob: null, source: 'none', retryAfter: Date.now() + 6 * 3600 * 1000 } : { blob: null, source: 'none' };
     }

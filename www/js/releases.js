@@ -1,5 +1,5 @@
 // Fechas de estreno (cines y digital), episodios nuevos de series en emisión y películas que faltan de una saga.
-import { req, titleMatches } from './covers.js';
+import { req, titleMatches, sagaFilms } from './covers.js';
 import { episodeRanges } from './catalog.js';
 
 const q = encodeURIComponent;
@@ -124,25 +124,13 @@ export async function newEpisodes(item, ref, fetcher, now = Date.now()) {
 
 // Películas de una saga (Wikidata) que no están en tu carpeta; las futuras salen como «próximamente».
 export async function sagaMissing(sagaName, ownedItems, fetcher, now = Date.now()) {
-  const s = await req(fetcher, `${W}action=wbsearchentities&search=${q(sagaName)}&language=es&uselang=es&type=item&limit=7&format=json&origin=*`);
-  const saga = (s?.search ?? []).find((h) => /serie de pel[ií]culas|saga|franquicia|film series|trilog[ií]a|tetralog|colecci[oó]n de pel[ií]culas|universo cinematogr/i.test(h.description ?? ''));
-  if (!saga) return Object.assign([], { found: false });
-  const sparql = `SELECT ?f ?fLabel ?date ?imdb WHERE { { ?f wdt:P179 wd:${saga.id} } UNION { wd:${saga.id} wdt:P527 ?f } ?f wdt:P31/wdt:P279* wd:Q11424 . OPTIONAL { ?f wdt:P577 ?date } OPTIONAL { ?f wdt:P345 ?imdb } SERVICE wikibase:label { bd:serviceParam wikibase:language "es,en". } } LIMIT 120`;
-  const j = await req(fetcher, `https://query.wikidata.org/sparql?format=json&query=${q(sparql)}`);
-  const films = new Map();
-  for (const b of j?.results?.bindings ?? []) {
-    const id = b.f?.value;
-    const date = b.date?.value?.slice(0, 10) ?? null;
-    const prev = films.get(id);
-    if (!prev || (date && (!prev.date || date < prev.date))) films.set(id, { title: b.fLabel?.value, date, imdb: b.imdb?.value ?? prev?.imdb ?? null });
-  }
-  return [...films.values()]
-    .filter((f) => f.title && !/^Q\d+$/.test(f.title))
-    .map((f) => ({ ...f, year: f.date ? Number(f.date.slice(0, 4)) : null, upcoming: !!f.date && Date.parse(f.date) > now }))
+  const { found, films } = await sagaFilms(sagaName, fetcher);
+  if (!found) return Object.assign([], { found: false });
+  return films
+    .map((f) => ({ ...f, upcoming: !!f.date && Date.parse(f.date) > now }))
     .filter((f) => !ownedItems.some((o) => [o.title, o.altTitle].some((t) => sameTitle(t, f.title))
       || (f.year && o.year === f.year && titleMatches({ title: f.title, kind: 'movie' }, { title: o.title, alt: [o.altTitle].filter(Boolean) }))))
-    .sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999'))
-    .map(({ date, ...f }) => ({ ...f, date }));
+    .sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999'));
 }
 
 

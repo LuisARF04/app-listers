@@ -29,10 +29,10 @@ test('coverSourcesFor lists the fallback chain per kind', () => {
   assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['puente', 'puente-es', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('series', 'series', 'A')), ['puente', 'puente-es', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['ecured', 'puente', 'puente-es', 'wikipedia-es', 'tvmaze', 'imdb']);
-  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'wikipedia-es', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'saga', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'saga', 'wikipedia-es', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['switch', 'eshop', 'wikipedia', 'imdb', 'wikipedia-es']);
-  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['iconos', 'wikidata']);
+  assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['iconos', 'sitio', 'wikidata']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);
   assert.equal(coverSourceFor(it('animes', 'series', 'A')), 'anilist');
   assert.equal(coverSourceFor(it('juegos', 'tool', 'A')), null);
@@ -150,7 +150,7 @@ test('testSources reports each source as ok or failing', async () => {
   const by = Object.fromEntries(out.map((r) => [r.source, r.ok]));
   assert.equal(by.tvmaze, true);
   assert.equal(by.kitsu, false);
-  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'shikimori', 'imdb', 'wikidata', 'ecured', 'puente', 'switch', 'eshop', 'iconos', 'puente-es', 'tvmaze', 'wikipedia', 'wikipedia-es']);
+  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'shikimori', 'imdb', 'wikidata', 'ecured', 'puente', 'switch', 'eshop', 'sitio', 'saga', 'iconos', 'puente-es', 'tvmaze', 'wikipedia', 'wikipedia-es']);
 });
 
 const opts = (fetcher, store, extra = {}) => ({ fetcher, store, intervalMs: 0, retryMs: 0, imageLoader: async (u) => `BLOB(${u})`, ...extra });
@@ -540,10 +540,12 @@ test('programas: icono a color de dashboard-icons (jsDelivr) por el nombre limpi
 test('programas: sin logo en Wikidata, el icono de su web oficial', async () => {
   const W = 'https://www.wikidata.org/w/api.php?';
   const f = fake({
-    [W + 'action=wbsearchentities&search=PotPlayer&language=en&limit=5&format=json&origin=*']: res({ search: [{ id: 'Q9', label: 'PotPlayer' }] }),
-    [W + 'action=wbgetclaims&entity=Q9&property=P856&format=json&origin=*']: res({ claims: { P856: [{ mainsnak: { datavalue: { value: 'https://potplayer.daum.net/es/' } } }] } }),
+    [W + 'action=wbsearchentities&search=Keypirinha&language=en&limit=5&format=json&origin=*']: res({ search: [{ id: 'Q9', label: 'Keypirinha' }] }),
+    [W + 'action=wbgetclaims&entity=Q9&property=P856&format=json&origin=*']: res({ claims: { P856: [{ mainsnak: { datavalue: { value: 'https://keypirinha.com/es/' } } }] } }),
   });
-  assert.equal((await findCoverUrl(it('programas', 'program', 'PotPlayerSetup64'), f)).url, 'https://potplayer.daum.net/apple-touch-icon.png');
+  const r = await findCoverUrl(it('programas', 'program', 'KeypirinhaSetup64'), f);
+  assert.equal(r.url, 'https://keypirinha.com/apple-touch-icon.png');
+  assert.deepEqual(r.alts, ['https://icon.horse/icon/keypirinha.com', 'https://icons.duckduckgo.com/ip3/keypirinha.com.ico']);
 });
 
 test('One-Shots de Marvel: también se buscan sin el prefijo «Marvel One-Shot:»', async () => {

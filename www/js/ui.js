@@ -128,7 +128,10 @@ export function homeView(collections, o = {}) {
       <span class="hname">Buscar en internet<small>Encuentra lo que no tienes y añádelo a «Por descargar»</small></span>${icon('chev')}</a>
       <a class="hrow" href="#/por-descargar" id="wanted-link" style="--h:280;--i:6">
       <span class="hico">${icon('clock')}</span>
-      <span class="hname">Por descargar<small>${o.wantedCount ? plural(o.wantedCount, 'título', 'títulos') : 'Vacío'}</small></span>${icon('chev')}</a></nav>
+      <span class="hname">Por descargar<small>${o.wantedCount ? plural(o.wantedCount, 'título', 'títulos') : 'Vacío'}</small></span>${icon('chev')}</a>
+      <a class="hrow" href="#/estrenos" id="estrenos-link" style="--h:330;--i:6">
+      <span class="hico">${icon('star')}</span>
+      <span class="hname">Estrenos del mes<small>Series, plataformas, digital y cines</small></span>${icon('chev')}</a></nav>
     <nav class="group gap"><a class="hrow" href="#/pendientes" id="pending-link" style="--h:38;--i:6">
       <span class="hico">${icon('clock')}</span>
       <span class="hname">Pendientes<small>${o.pendingCount ? `${plural(o.pendingCount, 'título incompleto o en emisión', 'títulos incompletos o en emisión')}` : 'Todo está completo'}</small></span>${icon('chev')}</a></nav>
@@ -374,7 +377,8 @@ function healthHtml(health = {}) {
   return lines.join('');
 }
 
-export function settingsView({ theme, collections, progress, coverCounts, version, health, removedCount = 0 }) {
+export function settingsView(o) {
+  const { theme, collections, progress, coverCounts, version, health, removedCount = 0 } = o;
   const rows = COLLECTIONS.map((c) => {
     const m = collections[c.key]?.meta;
     const when = m ? new Date(m.loadedAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -396,6 +400,9 @@ export function settingsView({ theme, collections, progress, coverCounts, versio
       ${rows}
       ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
     </div>
+    <h2 class="sec">Estrenos del mes</h2>
+    <div class="group"><div class="row col"><div>Plataformas<small>Elige de cuáles quieres ver sus estrenos.</small></div>
+      <div class="filters plats">${(o.platformsAll ?? []).map((p) => `<button class="chip${(o.platforms ?? []).includes(p.key) ? ' on' : ''}" data-plat="${p.key}" aria-pressed="${(o.platforms ?? []).includes(p.key)}">${esc(p.name)}</button>`).join('')}</div></div></div>
     <h2 class="sec">Carátulas</h2>
     <div class="group">
       <div class="row"><div>Estado<small id="cover-progress">${covers}</small></div>
@@ -470,6 +477,28 @@ export function onlineResultsHtml(results, state = {}) {
         ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : s === 'wanted' ? '<span class="badge want">por descargar</span>' : ''}</span>
       <h3>${esc(r.title)}</h3><div class="sub">${[r.year, TYPE_LABELS[r.type]].filter(Boolean).join(' · ')}</div></button>`;
   }).join('')}</div>`;
+}
+
+// Estrenos del mes: pestañas y lista con «Añadir» a Por descargar.
+export const ESTRENO_TABS = [['todo', 'Todo'], ['series', 'Series'], ['plataformas', 'Plataformas'], ['digital', 'Digital'], ['cines', 'Cines']];
+export function estrenosView(st, label, platformNames) {
+  return `${bar({ title: 'Estrenos del mes', back: '#/' })}<main>
+    <p class="lede">Lo que se estrena en ${esc(label)}. Plataformas: ${esc(platformNames.join(', ') || 'ninguna')} · <a href="#/ajustes">cambiar</a></p>
+    <div class="filters">${ESTRENO_TABS.map(([v, l]) => `<button class="chip${st.tab === v ? ' on' : ''}" data-etab="${v}">${l}</button>`).join('')}</div>
+    <div id="est-list"><p class="empty">Buscando estrenos…</p></div></main>`;
+}
+export function estrenosListHtml(sections, state, fmt, today) {
+  const body = sections.filter(([, l]) => l.length).map(([name, list]) => `<h2 class="sec">${esc(name)} <span class="count">${list.length}</span></h2>
+    ${list.map((x) => {
+      const g = generatedCover(x.title, x.kind);
+      const s = state[x.key];
+      const tag = x.kind === 'series' ? (x.newShow ? 'Serie nueva' : `Temporada ${x.season}`) : null;
+      return `<div class="crow est">
+        <div class="poster" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>
+        <div class="ctext"><b>${esc(x.title)}</b><small>${esc([`${x.date < today ? 'Salió' : 'Sale'} el ${fmt(x.date)}`, x.platformName, tag].filter(Boolean).join(' · '))}</small></div>
+        ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : s === 'wanted' ? '<span class="badge want">por descargar</span>' : `<button class="btn ghost" data-est="${esc(x.key)}">Añadir</button>`}</div>`;
+    }).join('')}`).join('');
+  return body || '<p class="empty">No encontré estrenos para esto este mes.</p>';
 }
 
 export function addWantedSheet(r, cols, defaultKey) {
