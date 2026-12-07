@@ -12,9 +12,9 @@ import { searchOnline, wantedFromResult, applyWanted, markOwned } from './online
 import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
-import { refFromCover } from './details.js';
-import { listsView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, tabbarHtml, TABS } from './ui.js';
-import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, monthlyCinemaDvd, cinemaBigOnly, platformName } from './estrenos.js';
+import { refFromCover, fetchDetails } from './details.js';
+import { listsView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, estrenoSheet, tabbarHtml, TABS } from './ui.js';
+import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, monthlyCinemaDvd, cinemaBigOnly, mergeCinema, monthlyPlatformOriginals, platformName } from './estrenos.js';
 import { imdbPoster } from './covers.js';
 
 const app = document.getElementById('app');
@@ -81,11 +81,30 @@ const tabbar = document.createElement('nav');
 tabbar.id = 'tabbar';
 tabbar.setAttribute('aria-label', 'Secciones');
 document.body.appendChild(tabbar);
+// Como en Wallet: cápsula flotante y un fondo de color que se desliza hasta la sección activa.
 function updateTabbar() {
   const h = location.hash || '#/';
   const active = TABS.map(([t]) => t).find((t) => (t === '#/' ? h === '#/' || h === '' || h === '#' : h.startsWith(t))) ?? '';
-  tabbar.innerHTML = tabbarHtml(active, (ctx.wanted ?? []).length);
+  const count = (ctx.wanted ?? []).length;
+  if (tabbar.dataset.count !== String(count) || !tabbar.firstChild) {
+    tabbar.innerHTML = tabbarHtml(active, count);
+    tabbar.dataset.count = String(count);
+    tabbar.classList.add('snap');
+  }
+  tabbar.querySelectorAll('.tbi').forEach((a) => {
+    const on = a.getAttribute('href') === active;
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  const ind = tabbar.querySelector('.pill-ind'), act = tabbar.querySelector('.tbi.on');
+  if (!ind) return;
+  if (!act) { ind.style.opacity = '0'; return; }
+  ind.style.opacity = '1';
+  ind.style.width = `${act.offsetWidth}px`;
+  ind.style.transform = `translateX(${act.offsetLeft}px)`;
+  requestAnimationFrame(() => tabbar.classList.remove('snap'));
 }
+addEventListener('resize', () => { tabbar.classList.add('snap'); updateTabbar(); });
 function goBack(target) {
   if (nav.previous() === target) { history.back(); return; }
   replacing = true;
@@ -237,49 +256,77 @@ async function refreshEpisodes() {
   } finally { episodesRunning = false; }
 }
 
-// Estrenos del mes: se descargan por partes (películas, digital, series) y se pintan según llegan.
-let estrenosLoading = null;
-let estrenosPending = {};
-const TAB_SOURCES = { todo: ['films', 'cine', 'wiki', 'digital', 'series'], series: ['series'], plataformas: ['films'], digital: ['digital'], cines: ['cine', 'wiki'] };
-const tabLoading = (tab) => !!estrenosLoading && TAB_SOURCES[tab].some((k) => estrenosPending[k]);
+// Estrenos: mes actual (0) y siguiente (1). Se descargan por partes y cada pestaña se pinta según llega lo suyo.
+const estrenosLoading = {};
+const estrenosPending = {};
+const TAB_SOURCES = { todo: ['series', 'wd', 'orig', 'digital', 'cine', 'wiki'], series: ['series'], peliculas: ['wd', 'orig', 'digital'], cines: ['cine', 'wiki'] };
+const tabLoading = (off, tab) => !!estrenosLoading[off] && TAB_SOURCES[tab].some((k) => estrenosPending[off]?.[k]);
 let estrenosPaint = () => {};
-function loadEstrenos({ force = false } = {}) {
-  const { key } = monthRange();
+const EST_V = 3;
+const estrenosOf = (off) => {
+  const e = ctx.estrenosMonths?.[monthRange(Date.now(), off).key];
+  return e?.v === EST_V ? e : null;
+};
+// Películas: originales de las plataformas (Wikipedia + Wikidata) y estrenos digitales, sin repetir.
+const moviesOf = (e) => mergeCinema([...(e.originals ?? []), ...(e.platform ?? [])], (e.digital ?? []).map((x) => ({ ...x, digital: true })), e.cinema ?? []);
+function loadEstrenos({ force = false, off = 0 } = {}) {
+  const { key } = monthRange(Date.now(), off);
   const pk = [...ctx.platforms].sort().join(',');
-  const e = ctx.estrenos;
-  if (!force && e && e.v === 2 && e.month === key && e.pk === pk && Date.now() - e.checkedAt < (e.complete ? HALF_DAY : 10 * 60 * 1000)) return Promise.resolve(e);
-  if (estrenosLoading) return estrenosLoading;
-  const next = { v: 2, month: key, pk, checkedAt: Date.now(), dayCache: e?.month === key ? (e.dayCache ?? {}) : {}, series: [], platform: [], cinema: [], digital: [], complete: false };
-  // Mientras llega lo nuevo se sigue viendo lo anterior de este mes.
-  if (e?.month === key && e.pk === pk) Object.assign(next, { series: e.series, platform: e.platform, cinema: e.cinema, digital: e.digital });
-  ctx.estrenos = next;
-  const save = () => store.setMeta('estrenos', ctx.estrenos);
-  // Qué fuentes siguen cargando, para que cada pestaña muestre lo suyo sin esperar a las demás.
-  const pending = (estrenosPending = { films: true, cine: true, wiki: true, digital: true, series: true });
-  const cinemaNow = () => cinemaBigOnly(next.cinemaDvd ?? [], next.cinemaWiki ?? [], next.platform ?? []);
+  const e = estrenosOf(off);
+  if (!force && e && e.pk === pk && Date.now() - e.checkedAt < (e.complete ? HALF_DAY : 10 * 60 * 1000)) return Promise.resolve(e);
+  if (estrenosLoading[off]) return estrenosLoading[off];
+  const next = { v: EST_V, month: key, pk, checkedAt: Date.now(), dayCache: e?.dayCache ?? {}, series: [], originals: [], platform: [], digital: [], cinema: [], complete: false };
+  if (e && e.pk === pk) Object.assign(next, { series: e.series, originals: e.originals, platform: e.platform, digital: e.digital, cinema: e.cinema });
+  ctx.estrenosMonths = Object.fromEntries([...Object.entries(ctx.estrenosMonths ?? {}).filter(([k]) => k >= monthRange().key), [key, next]]);
+  const save = () => store.setMeta('estrenosMonths', ctx.estrenosMonths);
+  const pending = (estrenosPending[off] = { series: true, wd: true, orig: true, digital: true, cine: true, wiki: true });
+  const cinemaNow = () => cinemaBigOnly(next.cinemaDvd ?? [], next.cinemaWiki ?? [], [...(next.platform ?? []), ...(next.originals ?? [])]);
   const done = (k) => (p) => p.finally(() => { pending[k] = false; estrenosPaint(); });
+  const now = Date.now();
   const parts = [
-    done('films')(monthlyFilms(fetcher, ctx.platforms).then((r) => { next.platform = r.platform; next.cinema = cinemaNow(); })),
-    done('cine')(monthlyCinemaDvd(fetcher).then((r) => { next.cinemaDvd = r; next.cinema = cinemaNow(); })),
-    done('wiki')(monthlyCinemaWiki(fetcher, Date.now()).then((r) => { next.cinemaWiki = r; next.cinema = cinemaNow(); })),
-    done('digital')(monthlyDigital(fetcher).then((r) => { next.digital = r; })),
-    done('series')(monthlySeries(fetcher, ctx.platforms, Date.now(), next.dayCache).then((r) => { next.series = r; })),
+    done('series')(monthlySeries(fetcher, ctx.platforms, now, next.dayCache, off).then((r) => { next.series = r; })),
+    done('wd')(monthlyFilms(fetcher, ctx.platforms, now, { offset: off }).then((r) => { next.platform = r.platform; next.cinema = cinemaNow(); })),
+    done('orig')(monthlyPlatformOriginals(fetcher, ctx.platforms, now, off).then((r) => { next.originals = r; next.cinema = cinemaNow(); })),
+    done('digital')(monthlyDigital(fetcher, now, off).then((r) => { next.digital = r; })),
+    done('cine')(monthlyCinemaDvd(fetcher, now, off).then((r) => { next.cinemaDvd = r; next.cinema = cinemaNow(); })),
+    done('wiki')(monthlyCinemaWiki(fetcher, now, { offset: off }).then((r) => { next.cinemaWiki = r; next.cinema = cinemaNow(); })),
   ];
-  const SOURCES = ['Películas de plataformas (Wikidata)', 'Cines de EE. UU. (DVDsReleaseDates)', 'Cines de EE. UU. (Wikipedia)', 'Digital (DVDsReleaseDates)', 'Series (TVMaze)'];
-  estrenosLoading = Promise.allSettled(parts).then(async (rs) => {
+  const SOURCES = ['Series (TVMaze)', 'Películas de plataformas (Wikidata)', 'Películas originales (Wikipedia)', 'Digital (DVDsReleaseDates)', 'Cines (DVDsReleaseDates)', 'Cines (Wikipedia)'];
+  estrenosLoading[off] = Promise.allSettled(parts).then(async (rs) => {
     next.complete = rs.every((r) => r.status === 'fulfilled');
-    next.failed = rs.filter((r) => r.status === 'rejected').length;
     next.errors = rs.map((r, i) => (r.status === 'rejected' ? `${SOURCES[i]}: ${r.reason?.message ?? 'no respondió'}` : null)).filter(Boolean);
     await save();
-    // Pósters de las películas (IMDb), poco a poco.
-    for (const f of [...next.platform, ...next.cinema].filter((x) => x.imdb && !x.poster).slice(0, 80)) {
+    // Pósters de las películas que no traen (IMDb), poco a poco.
+    for (const f of [...next.originals, ...next.platform, ...next.cinema, ...next.digital].filter((x) => x.imdb && !x.poster).slice(0, 80)) {
       try { f.poster = await imdbPoster(fetcher, f.imdb); } catch { /* sin póster */ }
     }
     await save();
     return next;
-  }).finally(() => { estrenosLoading = null; estrenosPaint(); });
-  return estrenosLoading;
+  }).finally(() => { estrenosLoading[off] = null; estrenosPaint(); });
+  return estrenosLoading[off];
 }
+
+// Ficha de un estreno: póster, fecha, plataforma, sinopsis y «Añadir».
+async function openEstrenoSheet(x, onDone) {
+  document.body.insertAdjacentHTML('beforeend', estrenoSheet(x, fmtDate));
+  const sheet = document.getElementById('est-sheet');
+  const close = () => { sheet.remove(); openSheetClose = null; };
+  openSheetClose = close;
+  sheet.addEventListener('click', (e) => { if (e.target === sheet || e.target.closest('[data-close]')) close(); });
+  const state = resultStates([estrenoToResult(x)])[x.key];
+  const addBtn = sheet.querySelector('#est-add');
+  if (state) { addBtn.textContent = state === 'owned' ? 'Ya lo tienes' : 'En Por descargar'; addBtn.disabled = true; }
+  addBtn.onclick = () => { close(); openAddSheet(estrenoToResult(x), onDone); };
+  const syn = sheet.querySelector('#est-syn');
+  try {
+    const item = { id: `est:${x.key}`, kind: x.kind === 'series' ? 'series' : 'movie', title: x.alt?.[0] ?? x.title, altTitle: x.alt?.[0] ? x.title : null, year: x.year, collection: x.anime ? 'animes' : x.kind === 'series' ? 'series' : 'peliculas' };
+    const d = await fetchDetails(item, x.tvmaze ? { source: 'tvmaze', id: x.tvmaze } : null, fetcher);
+    if (!document.body.contains(sheet)) return;
+    syn.textContent = d?.synopsis ?? 'Aún no hay sinopsis.';
+    if (d?.genres?.length) sheet.querySelector('#est-gen').textContent = d.genres.slice(0, 4).join(' · ');
+  } catch { syn.textContent = 'No se pudo cargar la sinopsis.'; }
+}
+
 const estrenoToResult = (x) => ({ key: x.key, title: x.title, alt: [], year: x.year, type: x.kind === 'series' ? (x.anime ? 'anime' : 'series') : 'movie', imdb: x.imdb ?? null, poster: x.poster ?? null });
 function resultStates(results) {
   const real = allItems().filter((i) => !i.wanted);
@@ -501,7 +548,7 @@ async function boot() {
   ctx.episodes = await store.getMeta('episodes', {});
   ctx.sagaGaps = await store.getMeta('sagaGaps', {});
   ctx.platforms = await store.getMeta('platforms', DEFAULT_PLATFORMS);
-  ctx.estrenos = await store.getMeta('estrenos', null);
+  ctx.estrenosMonths = await store.getMeta('estrenosMonths', {});
   navigator.storage?.persist?.().catch(() => {});
   // Las carátulas de versiones anteriores pudieron guardarse corruptas: se vuelven a bajar una vez.
   // covers-v3: se aceptaban resultados de otro año o con otro nombre; se vuelven a buscar (las manuales se conservan).
@@ -586,13 +633,12 @@ function paintCovers(root = app) {
 }
 
 function homeEstrenosHtml() {
-  const e = ctx.estrenos;
-  if (!e || e.month !== monthRange().key) return '';
-  const today = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
-  const all = [...(e.cinema ?? []), ...(e.platform ?? []), ...(e.series ?? []), ...(e.digital ?? [])].filter((x) => x.date >= today);
-  const withPoster = all.filter((x) => x.poster);
-  const list = (withPoster.length >= 6 ? withPoster : all).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 14);
-  return estrenosRowHtml(list, monthRange().label.split(' ')[0]);
+  const today = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const films = [0, 1].flatMap((off) => { const e = estrenosOf(off); return e ? [...(e.cinema ?? []), ...moviesOf(e)] : []; })
+    .filter((x) => x.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+  const withPoster = films.filter((x) => x.poster);
+  const list = (withPoster.length >= 6 ? withPoster : films).slice(0, 14);
+  return estrenosRowHtml(list, 'Próximos estrenos');
 }
 
 function episodesHomeHtml(byId) {
@@ -792,26 +838,28 @@ function routeInner() {
     draw();
     if (st.q && !st.results) run();
   } else if (h.startsWith('#/estrenos')) {
-    const st = (ctx.estState ??= { tab: 'todo' });
-    app.innerHTML = estrenosView(st, monthRange().label, ctx.platforms.map(platformName));
+    const st = (ctx.estState ??= { tab: 'todo', off: 0 });
+    if (!TAB_SOURCES[st.tab]) st.tab = 'todo';
+    app.innerHTML = estrenosView(st, monthRange(Date.now(), st.off).label, ctx.platforms.map(platformName));
     const out = app.querySelector('#est-list');
     const today = new Date().toISOString().slice(0, 10);
-    const named = (l) => (l ?? []).map((x) => ({ ...x, platformName: x.platform ? platformName(x.platform) : null }));
-    const lists = () => { const e = ctx.estrenos ?? {}; return { series: named(e.series), plataformas: named(e.platform), digital: named(e.digital), cines: named(e.cinema) }; };
+    const named = (l) => (l ?? []).map((x) => ({ ...x, platformName: x.platform ? platformName(x.platform) : x.digital ? 'Digital' : null }));
+    const lists = () => { const e = estrenosOf(st.off) ?? {}; return { series: named(e.series), peliculas: named(moviesOf(e)), cines: named(e.cinema) }; };
+    const all = () => { const l = lists(); return [...l.series, ...l.peliculas, ...l.cines]; };
     const paint = () => {
       if (!location.hash.startsWith('#/estrenos')) return;
-      const all = lists();
-      const secs = st.tab === 'todo'
-        ? [['Series y temporadas nuevas', all.series], ['En plataformas', all.plataformas], ['En digital', all.digital], ['En cines', all.cines]]
-        : [[ESTRENO_TABS.find(([v]) => v === st.tab)[1], all[st.tab]]];
-      const flat = secs.flatMap(([, l]) => l);
-      const loadingTab = tabLoading(st.tab);
+      const l = lists();
+      const secs = st.tab === 'todo' ? [['Series y temporadas nuevas', l.series], ['Películas', l.peliculas], ['Cines', l.cines]]
+        : [[ESTRENO_TABS.find(([v]) => v === st.tab)[1], l[st.tab]]];
+      const flat = secs.flatMap(([, x]) => x);
+      const loadingTab = tabLoading(st.off, st.tab);
       if (!flat.length && loadingTab) { out.innerHTML = '<p class="empty">Buscando estrenos…</p>'; return; }
+      const e = estrenosOf(st.off);
       const y = scrollY;
       out.innerHTML = estrenosListHtml(secs, resultStates(flat.map(estrenoToResult)), fmtDate, today)
-        + (loadingTab ? '<p class="empty">Buscando más estrenos…</p>' : !estrenosLoading && ctx.estrenos?.errors?.length
-          ? `<div class="srcerr"><b>No respondieron:</b>${ctx.estrenos.errors.map((e) => `<small>${esc(e)}</small>`).join('')}<button class="btn ghost" id="est-retry">Reintentar</button></div>` : '');
-      out.querySelector('#est-retry')?.addEventListener('click', () => { loadEstrenos({ force: true }).catch(() => {}); paint(); });
+        + (loadingTab ? '<p class="empty">Buscando más estrenos…</p>' : !estrenosLoading[st.off] && e?.errors?.length
+          ? `<div class="srcerr"><b>No respondieron:</b>${e.errors.map((m) => `<small>${esc(m)}</small>`).join('')}<button class="btn ghost" id="est-retry">Reintentar</button></div>` : '');
+      out.querySelector('#est-retry')?.addEventListener('click', () => { loadEstrenos({ force: true, off: st.off }).catch(() => {}); paint(); });
       scrollTo(0, y);
     };
     estrenosPaint = paint;
@@ -822,15 +870,19 @@ function routeInner() {
       app.querySelectorAll('[data-etab]').forEach((x) => x.classList.toggle('on', x === b));
       paint();
     });
+    app.querySelectorAll('[data-month]').forEach((b) => b.addEventListener('click', () => {
+      st.off = Number(b.dataset.month);
+      route();
+    }));
     out.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-est]');
-      if (!b) return;
-      const all = lists();
-      const x = [...all.series, ...all.plataformas, ...all.digital, ...all.cines].find((i) => i.key === b.dataset.est);
-      if (x) openAddSheet(estrenoToResult(x), paint);
+      const add = e.target.closest('[data-est]');
+      const row = e.target.closest('[data-estrow]');
+      const x = all().find((i) => i.key === (add?.dataset.est ?? row?.dataset.estrow));
+      if (!x) return;
+      if (add) openAddSheet(estrenoToResult(x), paint); else openEstrenoSheet(x, paint);
     });
     paint();
-    loadEstrenos().catch(() => {});
+    loadEstrenos({ off: st.off }).catch(() => {});
   } else if (h.startsWith('#/por-descargar')) {
     const groups = COLLECTIONS.map((c) => [c.name, (ctx.collections[c.key]?.items ?? []).filter((i) => i.wanted)]).filter(([, l]) => l.length);
     app.innerHTML = wantedView(groups, (it) => releaseLine(it));
@@ -887,7 +939,7 @@ function routeInner() {
     const byId = new Map(items.map((i) => [i.id, i]));
     const thumbs = Object.fromEntries(COLLECTIONS.map((c) => [c.key, (ctx.collections[c.key]?.items ?? []).find((i) => coverUrls.has(i.id))?.id]));
     estrenosPaint = () => { const el = document.getElementById('home-estrenos'); if (el) el.innerHTML = homeEstrenosHtml(); };
-    if (navigator.onLine !== false) loadEstrenos().catch(() => {});
+    if (navigator.onLine !== false) { loadEstrenos().catch(() => {}); loadEstrenos({ off: 1 }).catch(() => {}); }
     app.innerHTML = homeView(ctx.collections, {
       thumbs, estrenosHtml: homeEstrenosHtml(),
       intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,

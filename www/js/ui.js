@@ -491,7 +491,7 @@ export function onlineResultsHtml(results, state = {}) {
 const MES3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'];
 export function estrenosRowHtml(list, label) {
   if (!list.length) return '';
-  return `<h2 class="sec seclink"><a href="#/estrenos">Estrenos de ${esc(label)} ${icon('chev')}</a></h2><div class="shelf">${list.map((x) => {
+  return `<h2 class="sec seclink"><a href="#/estrenos">${esc(label)} ${icon('chev')}</a></h2><div class="shelf">${list.map((x) => {
     const g = generatedCover(x.title, x.kind);
     const [, m, d] = x.date.split('-').map(Number);
     return `<a class="card" href="#/estrenos"><span class="poster" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span>
@@ -502,30 +502,47 @@ export function estrenosRowHtml(list, label) {
 // Barra de abajo: las cinco secciones principales.
 export const TABS = [['#/', 'Inicio', 'home'], ['#/buscar', 'Buscar', 'search'], ['#/estrenos', 'Estrenos', 'star'], ['#/por-descargar', 'Por descargar', 'clock'], ['#/ajustes', 'Ajustes', 'gear']];
 export function tabbarHtml(active, wantedCount = 0) {
-  return TABS.map(([href, label, ic]) => `<a href="${href}" class="tbi${href === active ? ' on' : ''}" id="tab-${ic}"${href === active ? ' aria-current="page"' : ''}>
-    <span class="tico">${icon(ic)}${ic === 'clock' && wantedCount ? `<i class="tdot">${wantedCount > 99 ? '99+' : wantedCount}</i>` : ''}</span><span>${label}</span></a>`).join('');
+  return `<div class="pill"><span class="pill-ind" id="pill-ind"></span>${TABS.map(([href, label, ic]) => `<a href="${href}" class="tbi${href === active ? ' on' : ''}" id="tab-${ic}"${href === active ? ' aria-current="page"' : ''} aria-label="${label}">
+    <span class="tico">${icon(ic)}${ic === 'clock' && wantedCount ? `<i class="tdot">${wantedCount > 99 ? '99+' : wantedCount}</i>` : ''}</span><span class="tlbl">${label}</span></a>`).join('')}</div>`;
 }
 
 // Estrenos del mes: pestañas y lista con «Añadir» a Por descargar.
-export const ESTRENO_TABS = [['todo', 'Todo'], ['series', 'Series'], ['plataformas', 'Plataformas'], ['digital', 'Digital'], ['cines', 'Cines']];
+export const ESTRENO_TABS = [['todo', 'Todo'], ['series', 'Series'], ['peliculas', 'Películas'], ['cines', 'Cines']];
 export function estrenosView(st, label, platformNames) {
-  return `${bar({ title: 'Estrenos del mes', back: '#/' })}<main>
-    <p class="lede">Lo que se estrena en ${esc(label)}. Plataformas: ${esc(platformNames.join(', ') || 'ninguna')} · <a href="#/ajustes">cambiar</a></p>
+  const [mes, , anio] = label.split(' ');
+  return `${bar({ title: 'Estrenos', back: '#/' })}<main>
+    <div class="monthnav">
+      <button class="icon-btn" data-month="0" aria-label="Mes actual"${st.off === 0 ? ' disabled' : ''}>${icon('back')}</button>
+      <div><b>${esc(mes[0].toUpperCase() + mes.slice(1))}</b><small>${esc(anio)}</small></div>
+      <button class="icon-btn fwdbtn" data-month="1" aria-label="Mes siguiente"${st.off === 1 ? ' disabled' : ''}>${icon('back')}</button>
+    </div>
+    <p class="lede">Plataformas: ${esc(platformNames.join(', ') || 'ninguna')} · <a href="#/ajustes">cambiar</a></p>
     <div class="filters">${ESTRENO_TABS.map(([v, l]) => `<button class="chip${st.tab === v ? ' on' : ''}" data-etab="${v}">${l}</button>`).join('')}</div>
     <div id="est-list"><p class="empty">Buscando estrenos…</p></div></main>`;
 }
+const estPoster = (x, g) => `<div class="poster" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>`;
+const estTag = (x) => (x.kind === 'series' ? (x.newShow ? 'Serie nueva' : `Temporada ${x.season}`) : null);
 export function estrenosListHtml(sections, state, fmt, today) {
   const body = sections.filter(([, l]) => l.length).map(([name, list]) => `<h2 class="sec">${esc(name)} <span class="count">${list.length}</span></h2>
     ${list.map((x) => {
       const g = generatedCover(x.title, x.kind);
       const s = state[x.key];
-      const tag = x.kind === 'series' ? (x.newShow ? 'Serie nueva' : `Temporada ${x.season}`) : null;
-      return `<div class="crow est">
-        <div class="poster" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>
-        <div class="ctext"><b>${esc(x.title)}</b><small>${esc([`${x.date < today ? 'Salió' : 'Sale'} el ${fmt(x.date)}`, x.platformName, tag].filter(Boolean).join(' · '))}</small></div>
+      return `<div class="crow est" data-estrow="${esc(x.key)}" role="button" tabindex="0">
+        ${estPoster(x, g)}
+        <div class="ctext"><b>${esc(x.title)}</b><small>${esc([`${x.date < today ? 'Salió' : 'Sale'} el ${fmt(x.date)}`, x.platformName, estTag(x)].filter(Boolean).join(' · '))}</small></div>
         ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : s === 'wanted' ? '<span class="badge want">por descargar</span>' : `<button class="btn ghost" data-est="${esc(x.key)}">Añadir</button>`}</div>`;
     }).join('')}`).join('');
   return body || '<p class="empty">No encontré estrenos para esto este mes.</p>';
+}
+// Ficha rápida de un estreno (hoja que sube desde abajo).
+export function estrenoSheet(x, fmt) {
+  const g = generatedCover(x.title, x.kind);
+  const meta = [fmt(x.date), x.platformName ?? (x.kind === 'movie' ? 'Cines' : null), estTag(x)].filter(Boolean).join(' · ');
+  return `<div class="sheet" id="est-sheet" role="dialog" aria-label="${esc(x.title)}"><div class="estsheet">
+    <div class="esthead">${estPoster(x, g)}<div><strong>${esc(x.title)}</strong>${x.alt?.[0] ? `<small>${esc(x.alt[0])}</small>` : ''}<small>${esc(meta)}</small><small id="est-gen"></small></div></div>
+    <p class="estsyn" id="est-syn">Cargando sinopsis…</p>
+    <button class="btn" id="est-add">Añadir a Por descargar</button>
+    <button class="btn ghost" data-close>Cerrar</button></div></div>`;
 }
 
 export function addWantedSheet(r, cols, defaultKey) {

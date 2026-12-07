@@ -20,20 +20,39 @@ export async function getText(fetcher, url) {
   return r.text();
 }
 
-// Página «Digital Releases» de DVDsReleaseDates: encabezados con la fecha y, debajo, los títulos que salen ese día.
-export function parseDigitalReleases(html) {
-  const out = [];
-  let date = null;
-  const re = /(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})|<a[^>]+href="([^"]*\/movies\/\d+\/[^"]+)"[^>]*>([^<]{2,160})<\/a>/g;
-  for (const m of String(html).matchAll(re)) {
-    if (m[1]) { const mi = monthIdx(m[1]); date = mi ? iso(m[3], mi, m[2]) : date; continue; }
-    const title = m[5].trim().replace(/&amp;/g, '&').replace(/&#0?39;/g, "'");
-    if (!date || !title) continue;
-    const url = m[4].startsWith('http') ? m[4] : `https://www.dvdsreleasedates.com${m[4]}`;
-    if (!out.some((x) => x.url === url && x.date === date)) out.push({ title, date, url });
-  }
-  return out;
+// HTML → texto plano con marcas para enlaces (\u0001href\u0002 … \u0003) e imágenes (\u0004src\u0005):
+// así da igual cómo anide etiquetas o qué comillas use la página.
+export function markHtml(html) {
+  return String(html)
+    .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<a\b[^>]*?\shref\s*=\s*["']?([^"'\s>]+)["']?[^>]*>/gi, '\u0001$1\u0002')
+    .replace(/<\/a\s*>/gi, '\u0003')
+    .replace(/<img\b[^>]*?\ssrc\s*=\s*["']?([^"'\s>]+)["']?[^>]*>/gi, '\u0004$1\u0005')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ');
 }
+// Páginas de DVDsReleaseDates: encabezados con fecha («Tuesday December 1, 2026» o «Week of December 4, 2026»)
+// y, debajo, los títulos enlazados a /movies/ID/nombre.
+export function parseDvdPage(html) {
+  const BASE = 'https://www.dvdsreleasedates.com';
+  const abs = (u) => (u.startsWith('http') ? u : `${BASE}${u.startsWith('/') ? '' : '/'}${u}`);
+  const text = markHtml(html);
+  const out = [], posters = new Map();
+  let date = null;
+  const re = /(?:Week of|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})|\u0001([^\u0002]*\/movies\/\d+\/[^\u0002]*)\u0002([^\u0001\u0003]*)\u0003/g;
+  for (const m of text.matchAll(re)) {
+    if (m[1]) { const mi = monthIdx(m[1]); if (mi) date = iso(m[3], mi, m[2]); continue; }
+    const url = abs(m[4]);
+    const img = /\u0004([^\u0005]+)\u0005/.exec(m[5]);
+    if (img && !posters.has(url)) posters.set(url, abs(img[1]));
+    const title = m[5].replace(/\u0004[^\u0005]*\u0005/g, '').trim();
+    if (!date || title.length < 2 || out.some((x) => x.url === url && x.date === date)) continue;
+    out.push({ title, date, url });
+  }
+  return out.map((x) => ({ ...x, poster: posters.get(x.url) ?? null }));
+}
+export const parseDigitalReleases = (html) => parseDvdPage(html).map(({ poster, ...x }) => x);
 
 // En el texto de Wikipedia: la frase que habla del estreno en digital y su fecha.
 export function digitalDateFromText(text) {
@@ -77,9 +96,16 @@ export async function releaseInfo(w, fetcher, { digitalList = [] } = {}) {
   return info;
 }
 
+// Si la página llega pero no se encuentra nada, es un error que se muestra (y no una lista vacía muda).
+export function noneFound(html, what) {
+  const t = /<title[^>]*>([^<]*)<\/title>/i.exec(String(html ?? ''))?.[1]?.trim();
+  return new Error(html == null ? `${what}: la página no existe (404)` : `${what}: llegó la página (${Math.round(String(html).length / 1024)} KB${t ? `, «${t.slice(0, 60)}»` : ''}) pero no encontré estrenos`);
+}
 export async function fetchDigitalList(fetcher) {
   const html = await getText(fetcher, 'https://www.dvdsreleasedates.com/digital-releases/');
-  return html ? parseDigitalReleases(html) : [];
+  const list = html ? parseDigitalReleases(html) : [];
+  if (!list.length) throw noneFound(html, 'DVDsReleaseDates digital');
+  return list;
 }
 
 const expand = (ranges) => {

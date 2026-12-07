@@ -2,7 +2,7 @@
 // este mes en plataformas o en cines (Wikidata) y estrenos digitales (DVDsReleaseDates).
 // Solo estrenos de verdad: una película antigua que llega a una plataforma no cuenta.
 import { req } from './covers.js';
-import { fetchDigitalList, getText } from './releases.js';
+import { fetchDigitalList, getText, parseDvdPage, noneFound } from './releases.js';
 
 export const PLATFORMS = [
   { key: 'netflix', name: 'Netflix', names: ['netflix'], wd: ['Netflix'] },
@@ -25,7 +25,7 @@ export const langOk = (langs, isAnime) => {
   if (!list.length) return true;
   return list.some((l) => LANGS_OK.test(l) || (/^japanese$/i.test(l) && isAnime));
 };
-const SKIP_TYPES = /^(award show|sports|news|talk show|variety)$/i;
+const SKIP_TYPES = /^(award show|sports|news|talk show|variety|reality|documentary|game show)$/i;
 export const DEFAULT_PLATFORMS = ['netflix', 'prime', 'disney', 'hbo'];
 const BY_NAME = new Map(PLATFORMS.flatMap((p) => p.names.map((n) => [n, p.key])));
 export const platformOf = (name) => BY_NAME.get(String(name ?? '').trim().toLowerCase()) ?? null;
@@ -33,8 +33,9 @@ export const platformName = (key) => PLATFORMS.find((p) => p.key === key)?.name 
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const pad = (n) => String(n).padStart(2, '0');
-export function monthRange(now = Date.now()) {
-  const d = new Date(now);
+export function monthRange(now = Date.now(), offset = 0) {
+  const d0 = new Date(now);
+  const d = new Date(d0.getFullYear(), d0.getMonth() + offset, 1);
   const y = d.getFullYear(), m = d.getMonth();
   const count = new Date(y, m + 1, 0).getDate();
   const days = Array.from({ length: count }, (_, i) => `${y}-${pad(m + 1)}-${pad(i + 1)}`);
@@ -44,8 +45,8 @@ export function monthRange(now = Date.now()) {
 
 // Series: el día que sale el episodio 1 de una temporada es un estreno (serie nueva si es la temporada 1).
 // `cache` guarda los días ya pasados (no cambian) para no volver a pedirlos.
-export async function monthlySeries(fetcher, platforms, now = Date.now(), cache = {}) {
-  const { days } = monthRange(now);
+export async function monthlySeries(fetcher, platforms, now = Date.now(), cache = {}, offset = 0) {
+  const { days } = monthRange(now, offset);
   const today = new Date(now).toISOString().slice(0, 10);
   const want = new Set(platforms);
   const out = new Map();
@@ -79,8 +80,8 @@ export async function monthlySeries(fetcher, platforms, now = Date.now(), cache 
 
 // Películas cuyo PRIMER estreno cae en este mes (Wikidata). Si la distribuye una plataforma va a «Plataformas»;
 // si no, a «Cines» cuando es lo bastante conocida (artículos en varias Wikipedias).
-export async function monthlyFilms(fetcher, platforms, now = Date.now(), { minLinks = 10 } = {}) {
-  const { start, next } = monthRange(now);
+export async function monthlyFilms(fetcher, platforms, now = Date.now(), { offset = 0 } = {}) {
+  const { start, next } = monthRange(now, offset);
   const S = `"${start}T00:00:00Z"^^xsd:dateTime`, E = `"${next}T00:00:00Z"^^xsd:dateTime`;
   // Consulta ligera: se parte de las plataformas (por su nombre) y no de todas las películas, que daba 504.
   const names = PLATFORMS.filter((p) => platforms.includes(p.key)).flatMap((p) => p.wd ?? []).map((n) => `"${n}"@en`).join(' ');
@@ -128,8 +129,8 @@ export async function monthlyFilms(fetcher, platforms, now = Date.now(), { minLi
 }
 
 // Estrenos digitales (compra/alquiler) de este mes según DVDsReleaseDates.
-export async function monthlyDigital(fetcher, now = Date.now()) {
-  const { start, next } = monthRange(now);
+export async function monthlyDigital(fetcher, now = Date.now(), offset = 0) {
+  const { start, next } = monthRange(now, offset);
   return (await fetchDigitalList(fetcher)).filter((x) => x.date >= start && x.date < next)
     .map((x) => ({ key: `dvd:${x.url}`, kind: 'movie', title: x.title, date: x.date, year: Number(x.date.slice(0, 4)), platform: null, imdb: null }));
 }
@@ -169,12 +170,14 @@ export function parseUsFilmList(wikitext, year) {
   return out;
 }
 
-export async function monthlyCinemaWiki(fetcher, now = Date.now(), { bigOnly = false } = {}) {
-  const { start, next } = monthRange(now);
+export async function monthlyCinemaWiki(fetcher, now = Date.now(), { bigOnly = false, offset = 0 } = {}) {
+  const { start, next } = monthRange(now, offset);
   const year = start.slice(0, 4);
   const j = await req(fetcher, `https://en.wikipedia.org/w/api.php?action=parse&page=List_of_American_films_of_${year}&prop=wikitext&format=json&formatversion=2&origin=*`);
   const text = typeof j?.parse?.wikitext === 'string' ? j.parse.wikitext : j?.parse?.wikitext?.['*'] ?? '';
-  const films = parseUsFilmList(text, year).filter((x) => x.date >= start && x.date < next && (!bigOnly || x.big));
+  const parsed = parseUsFilmList(text, year);
+  if (!parsed.length) throw new Error(text ? 'Wikipedia: llegó la lista pero no pude leer la tabla' : 'Wikipedia: no encontré la lista de estrenos del año');
+  const films = parsed.filter((x) => x.date >= start && x.date < next && (!bigOnly || x.big));
   // Nombre en español e ID de IMDb desde Wikidata, de 50 en 50.
   const byPage = new Map();
   const pages = [...new Set(films.map((x) => x.page).filter(Boolean))];
@@ -207,27 +210,13 @@ export function mergeCinema(wiki, wd, platformFilms = []) {
 }
 
 // DVDsReleaseDates «New Movies AAAA»: estrenos en cines de EE. UU. por semana, con póster.
-export function parseTheaterReleases(html) {
-  const BASE = 'https://www.dvdsreleasedates.com';
-  const abs = (u) => (u ? (u.startsWith('http') ? u : `${BASE}${u.startsWith('/') ? '' : '/'}${u}`) : null);
-  const posters = new Map();
-  for (const m of String(html).matchAll(/<a[^>]+href="([^"]*\/movies\/\d+\/[^"]+)"[^>]*>\s*<img[^>]+src="([^"]+)"/g)) posters.set(abs(m[1]), abs(m[2]));
-  const out = [];
-  let date = null;
-  const re = /Week of\s+([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})|<a[^>]+href="([^"]*\/movies\/\d+\/[^"]+)"[^>]*>([^<]{2,160})<\/a>/g;
-  for (const m of String(html).matchAll(re)) {
-    if (m[1]) { const mi = MONTHS_EN.indexOf(m[1].toUpperCase()); if (mi >= 0) date = `${m[3]}-${pad(mi + 1)}-${pad(Number(m[2]))}`; continue; }
-    const title = m[5].trim().replace(/&amp;/g, '&').replace(/&#0?39;/g, "'");
-    const url = abs(m[4]);
-    if (!date || !title || out.some((x) => x.url === url)) continue;
-    out.push({ title, date, url, poster: posters.get(url) ?? null });
-  }
-  return out;
-}
-export async function monthlyCinemaDvd(fetcher, now = Date.now()) {
-  const { start, next } = monthRange(now);
+export const parseTheaterReleases = parseDvdPage;
+export async function monthlyCinemaDvd(fetcher, now = Date.now(), offset = 0) {
+  const { start, next } = monthRange(now, offset);
   const html = await getText(fetcher, `https://www.dvdsreleasedates.com/new-movies-${start.slice(0, 4)}/`);
-  return (html ? parseTheaterReleases(html) : []).filter((x) => x.date >= start && x.date < next)
+  const all = html ? parseTheaterReleases(html) : [];
+  if (!all.length) throw noneFound(html, 'DVDsReleaseDates cines');
+  return all.filter((x) => x.date >= start && x.date < next)
     .map((x) => ({ key: `dvd:${x.url}`, kind: 'movie', title: x.title, date: x.date, year: Number(x.date.slice(0, 4)), imdb: null, poster: x.poster, platform: null }));
 }
 
@@ -236,4 +225,97 @@ export function cinemaBigOnly(dvd, wikiAll, platformFilms = []) {
   const small = new Set(wikiAll.filter((x) => !x.big).flatMap((x) => [x.title, ...(x.alt ?? [])]).map(norm));
   const keepDvd = dvd.filter((x) => !small.has(norm(x.title)));
   return mergeCinema([...keepDvd, ...wikiAll.filter((x) => x.big)], [], platformFilms);
+}
+
+// Nombre en español e ID de IMDb desde Wikidata para páginas de la Wikipedia en inglés (de 50 en 50).
+export async function wikidataByEnwiki(fetcher, pages) {
+  const byPage = new Map();
+  const list = [...new Set(pages.filter(Boolean))];
+  for (let i = 0; i < list.length; i += 50) {
+    const e = await req(fetcher, `https://www.wikidata.org/w/api.php?action=wbgetentities&sites=enwiki&titles=${encodeURIComponent(list.slice(i, i + 50).join('|'))}&props=labels%7Cclaims%7Csitelinks&languages=es&sitefilter=enwiki&format=json&origin=*`);
+    for (const ent of Object.values(e?.entities ?? {})) {
+      const t = ent.sitelinks?.enwiki?.title;
+      if (t) byPage.set(t, { es: ent.labels?.es?.value ?? null, imdb: ent.claims?.P345?.[0]?.mainsnak?.datavalue?.value ?? null });
+    }
+  }
+  return byPage;
+}
+
+// Listas de Wikipedia «List of <plataforma> original films»: título, fecha, género e idioma de cada estreno.
+const LANG_WORDS = /^(english|spanish|japanese|korean|hindi|french|german|italian|portuguese|polish|turkish|indonesian|thai|swedish|norwegian|danish|dutch|arabic|tagalog|filipino|mandarin|cantonese|chinese|tamil|telugu|malayalam|russian|ukrainian|nigerian|yoruba|swahili|greek|hebrew|finnish|icelandic|czech|hungarian|romanian|vietnamese|bengali|marathi|punjabi|afrikaans|zulu)$/i;
+const cleanCell = (c) => String(c).replace(/<ref[^>]*\/>|<ref[^>]*>[\s\S]*?<\/ref>/gi, '').replace(/\{\{(?:sort|sortname)\|[^|}]*\|([^}]*)\}\}/gi, '$1')
+  .replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, '$1').replace(/'{2,}/g, '').replace(/\{\{[^}]*\}\}/g, '').replace(/^[^|\n]*\|(?!\|)/, (m) => (/=/.test(m) ? '' : m)).trim();
+const dateIn = (text) => {
+  const t = /\{\{\s*(?:dts|start date|film date|date)\s*\|\s*(\d{4})\s*\|\s*(\d{1,2})\s*\|\s*(\d{1,2})/i.exec(text);
+  if (t) return `${t[1]}-${pad(Number(t[2]))}-${pad(Number(t[3]))}`;
+  const a = /\b([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})\b/.exec(text);
+  if (a && MONTHS_EN.includes(a[1].toUpperCase())) return `${a[3]}-${pad(MONTHS_EN.indexOf(a[1].toUpperCase()) + 1)}-${pad(Number(a[2]))}`;
+  const b = /\b(\d{1,2})\s+([A-Z][a-z]+)\s+(\d{4})\b/.exec(text);
+  if (b && MONTHS_EN.includes(b[2].toUpperCase())) return `${b[3]}-${pad(MONTHS_EN.indexOf(b[2].toUpperCase()) + 1)}-${pad(Number(b[1]))}`;
+  return null;
+};
+export function parseOriginalFilms(wikitext) {
+  const out = [];
+  for (const row of String(wikitext).split(/\n\|-/)) {
+    const body = row.replace(/^[^\n]*\n?/, (first) => (first.trim().startsWith('|') || first.trim().startsWith("''") ? first : ''));
+    if (!/\n?\|/.test(body) || /^\s*!/m.test(body.split('\n').filter(Boolean)[0] ?? '')) continue;
+    const cells = body.split(/\n\||\|\||^\|/m).map((c) => c.trim()).filter((c) => c && !/^(\{\||\|?\}$|\})/.test(c));
+    const ti = cells.findIndex((c) => /''|\[\[/.test(c));
+    if (ti < 0) continue;
+    const rawTitle = cells[ti];
+    const link = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/.exec(rawTitle);
+    const page = link ? link[1].trim() : null;
+    const title = (link ? (link[2] ?? link[1].replace(/\s*\([^)]*\)$/, '')) : cleanCell(rawTitle)).replace(/'{2,}/g, '').replace(/<ref[\s\S]*$/i, '').trim();
+    const rest = cells.slice(ti + 1);
+    const date = dateIn(rest.join(' | '));
+    if (!title || !date) continue;
+    const texts = rest.map(cleanCell);
+    const language = [...texts].reverse().find((t) => LANG_WORDS.test(t)) ?? null;
+    const genre = texts.find((t, i) => t && !dateIn(rest[i]) && !/\d+\s*(h|min)/i.test(t) && !LANG_WORDS.test(t)) ?? '';
+    out.push({ title, page, date, language, genre, documentary: /documentar|docuseries|concert/i.test(genre), anime: /anime/i.test(genre) || (/japanese/i.test(language ?? '') && /animat/i.test(genre)) });
+  }
+  return out;
+}
+
+// Qué página de la lista cubre el año: «(AAAA)», «(since AAAA)» más reciente que no se pase, un rango que lo incluya o la general.
+export function pickListPages(titles, platformName, year) {
+  const pn = platformName.toLowerCase();
+  const lists = titles.filter((t) => /^list of /i.test(t) && /original films/i.test(t) && t.toLowerCase().includes(pn));
+  const exact = lists.find((t) => new RegExp(`\\(${year}\\)`).test(t));
+  if (exact) return [exact];
+  const since = lists.map((t) => [t, Number(/\(since (\d{4})\)/i.exec(t)?.[1])]).filter(([, y]) => y && y <= year).sort((a, b) => b[1] - a[1]);
+  if (since.length) return [since[0][0]];
+  const range = lists.find((t) => { const m = /\((\d{4})[–-](\d{4})\)/.exec(t); return m && Number(m[1]) <= year && year <= Number(m[2]); });
+  if (range) return [range];
+  const plain = lists.find((t) => !/\(/.test(t));
+  return plain ? [plain] : [];
+}
+
+const LIST_NAMES = { netflix: ['Netflix'], prime: ['Amazon Prime Video', 'Prime Video', 'Amazon MGM Studios'], disney: ['Disney+'], hbo: ['HBO Max', 'Max'], apple: ['Apple TV+', 'Apple TV'], paramount: ['Paramount+'], hulu: ['Hulu'], peacock: ['Peacock'], crunchyroll: ['Crunchyroll'], vix: ['ViX'], movistar: ['Movistar Plus+'], mubi: ['Mubi'] };
+export async function monthlyPlatformOriginals(fetcher, platforms, now = Date.now(), offset = 0) {
+  const { start, next } = monthRange(now, offset);
+  const year = Number(start.slice(0, 4));
+  const out = [];
+  for (const key of platforms) {
+    for (const name of LIST_NAMES[key] ?? []) {
+      const s = await req(fetcher, `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`intitle:"original films" "${name}"`)}&srlimit=20&format=json&origin=*`);
+      const pages = pickListPages((s?.query?.search ?? []).map((h) => h.title), name, year);
+      if (!pages.length) continue;
+      for (const page of pages) {
+        const j = await req(fetcher, `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(page.replace(/ /g, '_'))}&prop=wikitext&format=json&formatversion=2&origin=*`);
+        const text = typeof j?.parse?.wikitext === 'string' ? j.parse.wikitext : j?.parse?.wikitext?.['*'] ?? '';
+        for (const f of parseOriginalFilms(text)) {
+          if (f.date < start || f.date >= next || f.documentary || !langOk(f.language ? [f.language] : [], f.anime)) continue;
+          out.push({ key: `wp:${f.page ?? f.title}`, kind: 'movie', title: f.title, page: f.page, date: f.date, year: Number(f.date.slice(0, 4)), imdb: null, poster: null, platform: key, anime: f.anime });
+        }
+      }
+      break; // la primera variante del nombre que tiene lista basta
+    }
+  }
+  const info = await wikidataByEnwiki(fetcher, out.map((x) => x.page)).catch(() => new Map());
+  return out.map((x) => {
+    const w = info.get(x.page) ?? {};
+    const es = w.es && w.es !== x.title ? w.es : null;
+    return { ...x, title: es ?? x.title, alt: es ? [x.title] : [], imdb: w.imdb ?? null, key: w.imdb ? `imdb:${w.imdb}` : x.key };
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 }

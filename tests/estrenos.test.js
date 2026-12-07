@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseDigitalReleases } from '../www/js/releases.js';
 import { PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, platformOf } from '../www/js/estrenos.js';
 
 const res = (body, status = 200) => ({ ok: status < 300, status, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
@@ -188,4 +189,77 @@ test('cinemaBigOnly: quita las pequeñas según Wikipedia y no repite', () => {
   const dvd = [{ title: 'Avengers: Doomsday', date: '2026-12-18' }, { title: 'Josephine', date: '2026-12-04' }, { title: 'Desconocida', date: '2026-12-11' }];
   const wiki = [{ title: 'Vengadores: Doomsday', alt: ['Avengers: Doomsday'], date: '2026-12-18', big: true }, { title: 'Josephine', alt: [], date: '2026-12-04', big: false }, { title: 'Dune: Part Three', alt: [], date: '2026-12-18', big: true }];
   assert.deepEqual(cinemaBigOnly(dvd, wiki).map((x) => x.title), ['Desconocida', 'Avengers: Doomsday', 'Dune: Part Three']);
+});
+
+import { parseOriginalFilms, monthlyPlatformOriginals, pickListPages } from '../www/js/estrenos.js';
+const NFX = `== Feature films ==
+{| class="wikitable sortable"
+! Title !! Release date !! Genre !! Runtime !! Language
+|-
+| ''[[My Crazy Feminist Girlfriend]]'' || December 3, 2026 || Romantic drama || 1 h 38 min || Japanese
+|-
+| ''[[Bad Day (2026 film)|Bad Day]]''
+| {{dts|2026|12|11}}
+| Action comedy
+| 1 h 42 min
+| English
+|-
+| ''Proxies''<ref>x</ref> || December 11, 2026 || Crime drama || 2 h 6 min || Spanish
+|-
+| ''[[An Open Field]]'' || December 1, 2026 || Documentary || 1 h 30 min || English
+|-
+| ''[[Anime Movie X]]'' || {{Start date|2026|12|20}} || Anime / Action || 1 h 50 min || Japanese
+|-
+| ''[[January Film]]'' || January 9, 2027 || Drama || 2 h || English
+|}`;
+
+test('parseOriginalFilms: título, fecha (texto o plantilla), género e idioma', () => {
+  const r = parseOriginalFilms(NFX);
+  assert.deepEqual(r.map((x) => [x.title, x.date, x.language]), [
+    ['My Crazy Feminist Girlfriend', '2026-12-03', 'Japanese'], ['Bad Day', '2026-12-11', 'English'], ['Proxies', '2026-12-11', 'Spanish'],
+    ['An Open Field', '2026-12-01', 'English'], ['Anime Movie X', '2026-12-20', 'Japanese'], ['January Film', '2027-01-09', 'English']]);
+  assert.equal(r[3].documentary, true);
+  assert.equal(r[4].anime, true);
+});
+
+test('pickListPages: la lista que cubre el año («since 2026», del año o la general)', () => {
+  const titles = ['List of Netflix original films (2015–2017)', 'List of Netflix original films (since 2025)', 'List of Netflix original films (since 2026)', 'List of Netflix original programming'];
+  assert.deepEqual(pickListPages(titles, 'Netflix', 2026), ['List of Netflix original films (since 2026)']);
+  assert.deepEqual(pickListPages(['List of Disney+ original films'], 'Disney+', 2026), ['List of Disney+ original films']);
+  assert.deepEqual(pickListPages(['List of Hulu original films (2026)', 'List of Hulu original films (2025)'], 'Hulu', 2026), ['List of Hulu original films (2026)']);
+});
+
+test('monthlyPlatformOriginals: originales del mes, sin documentales, solo inglés/español/anime', async () => {
+  const f = async (url) => {
+    const u = decodeURIComponent(url);
+    if (u.includes('list=search') && u.includes('Netflix')) return res({ query: { search: [{ title: 'List of Netflix original films (since 2026)' }] } });
+    if (u.includes('list=search')) return res({ query: { search: [] } });
+    if (u.includes('action=parse') && u.includes('List_of_Netflix_original_films_(since_2026)')) return res({ parse: { wikitext: NFX } });
+    return res({});
+  };
+  const r = await monthlyPlatformOriginals(f, ['netflix'], NOW);
+  assert.deepEqual(r.map((x) => [x.title, x.platform, x.date]), [['Bad Day', 'netflix', '2026-12-11'], ['Proxies', 'netflix', '2026-12-11'], ['Anime Movie X', 'netflix', '2026-12-20']]);
+});
+
+test('parseTheaterReleases / parseDigitalReleases toleran etiquetas anidadas y comillas simples', () => {
+  const html = `<div class="week"><span>Week of</span> <span>December 18, 2026</span></div>
+    <a href='/movies/11000/avengers-doomsday'><img src='/posters/110/A/Avengers-Doomsday-2026.jpg'></a>
+    <a href='/movies/11000/avengers-doomsday' class="t"><span class="title">Avengers: Doomsday</span></a>`;
+  const r = parseTheaterReleases(html);
+  assert.deepEqual(r.map((x) => [x.title, x.date, x.poster]), [['Avengers: Doomsday', '2026-12-18', 'https://www.dvdsreleasedates.com/posters/110/A/Avengers-Doomsday-2026.jpg']]);
+  const d = parseDigitalReleases(`<td class="reldate"><b>Tuesday</b> December 8, 2026</td><a href='/movies/2/b'><span>Nueva &amp; digital</span></a>`);
+  assert.deepEqual(d.map((x) => [x.title, x.date]), [['Nueva & digital', '2026-12-08']]);
+});
+
+test('monthRange con desplazamiento: el mes siguiente', () => {
+  const r = monthRange(NOW, 1);
+  assert.deepEqual([r.key, r.start, r.next, r.label], ['2027-01', '2027-01-01', '2027-02-01', 'enero de 2027']);
+});
+
+test('monthlySeries: fuera reality, documentales y concursos', async () => {
+  const show = (id, name, type) => ({ id, name, language: 'English', type, genres: [], webChannel: { name: 'Netflix' }, image: null, externals: {} });
+  const eps = [['Drama', 'Scripted'], ['Selling Sunset', 'Reality'], ['Docu', 'Documentary'], ['Quiz', 'Game Show'], ['Cartoon', 'Animation']]
+    .map(([n, t], i) => ({ season: 1, number: 1, airdate: '2026-12-09', _embedded: { show: show(i + 1, n, t) } }));
+  const f = async (url) => (url.includes('date=2026-12-09') && url.includes('/web?') ? res(eps) : res([]));
+  assert.deepEqual((await monthlySeries(f, ['netflix'], NOW)).map((x) => x.title), ['Cartoon', 'Drama']);
 });
