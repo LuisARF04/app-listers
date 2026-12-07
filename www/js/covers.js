@@ -191,6 +191,30 @@ const SOURCES = {
     const slug = tries.map((t) => byCompact.get(t)).find(Boolean);
     return slug ? [{ title: name, year: null, url: `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/${slug}.png`, source: 'iconos' }] : [];
   },
+  // Puente en español: la búsqueda de Wikipedia en español entiende los títulos como se conocen aquí
+  // («El bueno, el feo y el malo»); su página da el ID de Wikidata, y de ahí el de IMDb y la carátula exacta.
+  async 'puente-es'(item, fetcher) {
+    const ES = 'https://es.wikipedia.org/w/api.php?';
+    const W = 'https://www.wikidata.org/w/api.php?';
+    const j = await req(fetcher, `${ES}action=query&generator=search&gsrsearch=${q(item.title)}&gsrlimit=5&prop=pageprops%7Cdescription&ppprop=wikibase_item&format=json&origin=*`);
+    const kind = item.kind === 'movie' ? /pel[ií]cula|film|cortometraje|telefilme/i
+      : item.collection === 'animes' ? /anime|serie|pel[ií]cula/i : /serie|telenovela|programa|miniserie|sitcom|anime/i;
+    const pages = Object.values(j?.query?.pages ?? {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).filter((p) => {
+      const d = p.description ?? '';
+      const y = Number(/\b(?:19|20)\d{2}\b/.exec(d)?.[0]) || null;
+      return p.pageprops?.wikibase_item && (!d || kind.test(d)) && yearMatches(item, { year: y }) && titleMatches(item, { title: p.title });
+    }).slice(0, 2);
+    const ids = await Promise.all(pages.map(async (p) => (await req(fetcher, `${W}action=wbgetclaims&entity=${p.pageprops.wikibase_item}&property=P345&format=json&origin=*`))?.claims?.P345?.[0]?.mainsnak?.datavalue?.value));
+    for (let i = 0; i < pages.length; i++) {
+      const imdb = ids[i];
+      if (!/^tt\d+$/.test(imdb ?? '')) continue;
+      const r = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${imdb}.json`);
+      const img = (r?.d ?? []).find((d) => d.id === imdb)?.i?.imageUrl ?? r?.d?.[0]?.i?.imageUrl;
+      const year = Number(/\b(?:19|20)\d{2}\b/.exec(pages[i].description ?? '')?.[0]) || null;
+      if (img) return [{ title: pages[i].title, year, url: img.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'puente-es' }];
+    }
+    return [];
+  },
   async tvmaze(item, fetcher) {
     const j = await req(fetcher, `https://api.tvmaze.com/search/shows?q=${q(item.title)}`);
     return (j ?? [])
@@ -240,10 +264,10 @@ export const SOURCE_NAMES = Object.keys(SOURCES);
 // solo si ninguna acierta se pasa al siguiente nivel (las de abajo son de respaldo).
 export function coverTiersFor(item) {
   if (item.kind === 'series') {
-    if (item.collection === 'animes') return [['anilist', 'kitsu', 'shikimori'], ['puente'], ['wikipedia']];
-    return item.collection === 'novelas' ? [['ecured', 'puente'], ['wikipedia-es', 'tvmaze', 'imdb']] : [['puente', 'tvmaze', 'imdb'], ['wikipedia-es', 'wikipedia']];
+    if (item.collection === 'animes') return [['anilist', 'kitsu', 'shikimori'], ['puente', 'puente-es'], ['wikipedia']];
+    return item.collection === 'novelas' ? [['ecured', 'puente', 'puente-es'], ['wikipedia-es', 'tvmaze', 'imdb']] : [['puente', 'puente-es', 'tvmaze', 'imdb'], ['wikipedia-es', 'wikipedia']];
   }
-  if (item.kind === 'movie') return [['puente', 'imdb'], ['wikipedia-es', 'wikipedia']];
+  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb'], ['wikipedia-es', 'wikipedia']];
   if (item.kind === 'game') return [['switch'], ['eshop', 'wikipedia', 'imdb'], ['wikipedia-es']];
   if (item.kind === 'program') return [['iconos'], ['wikidata']];
   return [];
@@ -399,6 +423,7 @@ export async function testSources(fetcher) {
     shikimori: { collection: 'animes', kind: 'series', title: 'Naruto' },
     imdb: { collection: 'marvel', kind: 'movie', title: 'Iron Man', year: 2008 },
     puente: { collection: 'peliculas', kind: 'movie', title: 'Los Vengadores', year: 2012 },
+    'puente-es': { collection: 'peliculas', kind: 'movie', title: 'El bueno, el feo y el malo', year: 1966 },
     tvmaze: { collection: 'marvel', kind: 'series', title: 'Loki' },
     wikipedia: { collection: 'programas', kind: 'program', title: 'Firefox' },
     wikidata: { collection: 'programas', kind: 'program', title: 'Firefox' },

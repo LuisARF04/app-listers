@@ -130,3 +130,18 @@ test('una carpeta Trailer o Trailers no es una temporada', () => {
   assert.equal(x.kind, 'movie');
   assert.equal(x.files, 1, 'los tráilers no cuentan como archivos de la película');
 });
+
+test('series (y colecciones planas) en orden alfabético aunque vengan en varias partes', () => {
+  const a = lst(['Zorro [2020] [HD]\\', '   z - S01E01.mkv     10', 'Arrow [2012] [HD]\\', '   a - S01E01.mkv     10']);
+  const b = lst(['Castle [2009] [HD]\\', '   c - S01E01.mkv     10', 'Ángel [1999] [HD]\\', '   n - S01E01.mkv     10']);
+  assert.deepEqual(build([a, b], 'series').map((i) => i.title), ['Ángel', 'Arrow', 'Castle', 'Zorro']);
+});
+
+test('películas: carpetas normales en orden alfabético; las sagas mantienen su orden', () => {
+  const t = lst([
+    'Películas [HD] [1955-2025]\\Coco [2017] [HD]\\', '   c.mkv     10',
+    'Películas [HD] [1955-2025]\\Avatar [2009] [HD]\\', '   a.mkv     10',
+  ]);
+  const b = lst(['Brave (2012) 1080p.mkv     10']);
+  assert.deepEqual(build([t, b], 'peliculas').map((i) => i.title), ['Avatar', 'Brave', 'Coco']);
+});

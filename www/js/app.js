@@ -1,15 +1,19 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalogFromTexts, partKey, CATALOG_VERSION, searchItems } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { esc, COLLECTIONS, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
+import { esc, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
 import { applyOverrides, folderPaths, folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
 import { importLst, saveParts } from './importer.js';
-import { createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
+import { programSearchName, createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
 import { APP_VERSION } from './version.js';
 import { createNavStack } from './nav.js';
 import { createDetailsQueue } from './details.js';
+import { searchOnline, wantedFromResult, applyWanted, markOwned } from './online.js';
 import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
+import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
+import { refFromCover } from './details.js';
+import { releaseBoxHtml, episodesBoxHtml, sagaGapsHtml } from './ui.js';
 
 const app = document.getElementById('app');
 const store = createStore(idbAdapter());
@@ -18,11 +22,12 @@ const baseFetch = hooks.fetcher ?? ((u, o) => fetch(u, o));
 // Límites de uso de cada servicio: milisegundos mínimos entre peticiones al mismo servidor.
 const fetcher = hooks.intervalMs === 0 ? baseFetch : createThrottledFetcher(baseFetch, {
   'kitsu.io': 300,
+  'www.dvdsreleasedates.com': 1000, 'query.wikidata.org': 1000,
   'graphql.anilist.co': 700, 'api.tvmaze.com': 500, 'en.wikipedia.org': 50, 'es.wikipedia.org': 50, 'shikimori.one': 400, 'www.wikidata.org': 50, 'www.ecured.cu': 300, 'v3.sg.media-imdb.com': 80, 'searching.nintendo-europe.com': 300,
 });
 const imageLoader = hooks.imageLoader ?? makeImageLoader(baseFetch);
 const coverUrls = new Map(); // id -> URL de la carátula (una sola por carátula)
-const ctx = { collections: {}, theme: 'dark', importFiles: null, health: {}, watch: {}, favs: [], news: {}, colState: {} };
+const ctx = { collections: {}, theme: 'dark', importFiles: null, health: {}, watch: {}, favs: [], news: {}, colState: {}, releases: {}, episodes: {}, sagaGaps: {} };
 let paintTimer = null;
 const queue = createCoverQueue({
   fetcher, store, concurrency: 8, imageLoader,
@@ -134,7 +139,153 @@ async function upgradeCatalog() {
 // El catálogo que se ve = el guardado + los cambios hechos al mantener pulsado (mover / eliminar).
 async function reloadCollections() {
   ctx.overrides = await store.getOverrides();
-  ctx.collections = applyOverrides(await store.loadAll(), ctx.overrides);
+  ctx.wanted = await store.getWanted();
+  setCustomCollections(await store.getCustomCollections());
+  ctx.collections = applyWanted(applyOverrides(await store.loadAll(), ctx.overrides), ctx.wanted);
+}
+
+// Lo que estaba «por descargar» y ya aparece en un listado se quita de la lista y sale en Novedades.
+async function checkOwned() {
+  const { owned, remaining } = markOwned(ctx.wanted ?? [], allItems().filter((i) => !i.wanted));
+  if (!owned.length) return;
+  await store.setWanted(remaining);
+  for (const o of owned) await store.clearCover(o.wanted.id);
+  const news = await store.getNews();
+  news._owned = [...new Set([...(news._owned ?? []), ...owned.map((o) => o.item.title)])];
+  await store.setNews(news);
+  ctx.news = news;
+  await reloadCollections();
+  toast(owned.length === 1 ? `Ya tienes «${owned[0].item.title}»: quitado de Por descargar` : `Ya tienes ${owned.length} títulos que estaban en Por descargar`);
+}
+
+async function saveWanted(change) {
+  const list = await store.getWanted();
+  const next = change(list) ?? list;
+  await store.setWanted(next);
+  await reloadCollections();
+  syncBackground();
+}
+
+// Fechas de estreno (cines y digital) de las películas «por descargar».
+const HALF_DAY = 12 * 3600 * 1000;
+const releaseLine = (it) => esc(releaseText(ctx.releases[it.id]));
+const rerenderIf = (hashes) => { if (hashes.includes(location.hash)) redrawItem(); };
+let releasesRunning = false;
+async function refreshReleases({ only = null, force = false } = {}) {
+  if (releasesRunning || navigator.onLine === false) return;
+  const due = (ctx.wanted ?? []).filter((w) => w.kind === 'movie' && (!only || w.id === only)
+    && (force || !ctx.releases[w.id] || Date.now() - ctx.releases[w.id].checkedAt > HALF_DAY));
+  if (!due.length) return;
+  releasesRunning = true;
+  try {
+    let digitalList = [];
+    try { digitalList = await fetchDigitalList(fetcher); } catch { /* sin la lista: queda Wikipedia y la estimación */ }
+    for (const w of due) {
+      try {
+        const r = await releaseInfo(w, fetcher, { digitalList });
+        ctx.releases[w.id] = { ...r, title: w.title, notified: ctx.releases[w.id]?.notified ?? null };
+        await store.setMeta('releases', ctx.releases);
+        syncBackground();
+        rerenderIf(['#/por-descargar', `#/i/${encodeURIComponent(w.id)}`]);
+      } catch { /* se reintenta en la próxima revisión */ }
+    }
+  } finally { releasesRunning = false; }
+}
+
+// Episodios nuevos de series que siguen en emisión (TVMaze), comparados con tu listado.
+const episodeCandidate = (i) => i.kind === 'series' && !i.wanted && !['animes', 'novelas'].includes(i.collection);
+async function checkEpisodes(it) {
+  try {
+    const ep = await newEpisodes(it, refFromCover(await store.getCover(it.id)), fetcher);
+    ctx.episodes[it.id] = { ...(ep ?? { none: true }), checkedAt: Date.now(), title: it.title, notifiedCount: ctx.episodes[it.id]?.notifiedCount ?? 0 };
+    await store.setMeta('episodes', ctx.episodes);
+    syncBackground();
+  } catch { /* sin conexión: se reintenta */ }
+}
+let episodesRunning = false;
+async function refreshEpisodes() {
+  if (episodesRunning || navigator.onLine === false) return;
+  const due = allItems().filter((i) => episodeCandidate(i) && (i.airing || i.status === 'airing' || ctx.episodes[i.id]?.running)
+    && Date.now() - (ctx.episodes[i.id]?.checkedAt ?? 0) > HALF_DAY);
+  if (!due.length) return;
+  episodesRunning = true;
+  try {
+    for (const it of due) await checkEpisodes(it);
+    if ((location.hash || '#/') === '#/') redrawItem();
+  } finally { episodesRunning = false; }
+}
+
+// Avisos con la app cerrada (Background Runner): se le pasa lo que tiene que vigilar.
+const RUNNER = 'com.applisters.catalogo.check';
+const runnerPlugin = () => window.Capacitor?.Plugins?.BackgroundRunner ?? null;
+let syncTimer = null;
+function syncBackground() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(async () => {
+    const BR = runnerPlugin();
+    if (!BR) return;
+    const byId = new Map(allItems().map((i) => [i.id, i]));
+    const series = Object.entries(ctx.episodes)
+      .filter(([id, e]) => e.running && e.tvmaze && byId.has(id))
+      .map(([id, e]) => ({ id, title: byId.get(id).title, tvmaze: e.tvmaze, aired: e.aired ?? 0 }));
+    const movies = (ctx.wanted ?? []).filter((w) => w.kind === 'movie').map((w) => {
+      const r = ctx.releases[w.id];
+      return { id: w.id, title: w.title, alt: w.alt ?? [], digital: r?.digital ?? null, confirmed: !!r?.digitalConfirmed };
+    });
+    try { await BR.dispatchEvent({ label: RUNNER, event: 'sync', details: { version: APP_VERSION, series, movies } }); } catch { /* sin runner */ }
+  }, 1500);
+}
+async function askNotifications() {
+  const BR = runnerPlugin();
+  if (!BR || (await store.getFlag('notif-asked'))) return;
+  await store.setFlag('notif-asked');
+  try { await BR.requestPermissions({ apis: ['notifications'] }); } catch { /* el usuario puede activarlas en Ajustes de Android */ }
+}
+
+const DEFAULT_COL = { movie: 'peliculas', series: 'series', anime: 'animes', game: 'juegos' };
+function openAddSheet(r, onDone) {
+  openSheet(addWantedSheet(r, COLLECTIONS, DEFAULT_COL[r.type] ?? 'peliculas'), () => {});
+  const sheet = document.getElementById('action-sheet');
+  const col = sheet.querySelector('#add-col'), colName = sheet.querySelector('#add-col-name');
+  const folder = sheet.querySelector('#add-folder'), folderName = sheet.querySelector('#add-folder-name');
+  let paths = [];
+  const fillFolders = () => {
+    paths = col.value === '__new' ? [] : folderPaths(ctx.collections[col.value]?.items ?? []);
+    folder.innerHTML = folderOptions(paths);
+    folderName.hidden = folder.value !== '__new';
+  };
+  col.onchange = () => { colName.hidden = col.value !== '__new'; if (!colName.hidden) colName.focus(); fillFolders(); };
+  folder.onchange = () => { folderName.hidden = folder.value !== '__new'; };
+  fillFolders();
+  // openSheet cierra con cualquier botón: aquí los botones se manejan a mano.
+  sheet.querySelectorAll('button').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!b.dataset.ok) { openSheetClose?.(); return; }
+    let key = col.value;
+    if (key === '__new') {
+      const name = colName.value.trim();
+      if (!name) { toast('Escribe el nombre de la colección nueva'); colName.focus(); return; }
+      key = `c-${name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || Date.now()}`;
+      const custom = await store.getCustomCollections();
+      if (!custom.some((c) => c.key === key)) {
+        custom.push({ key, name, hue: [...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7), icon: r.type === 'game' ? 'gamepad' : r.type === 'movie' ? 'film' : 'tv', custom: true });
+        await store.setCustomCollections(custom);
+      }
+    }
+    const path = folder.value === '__new' ? (folderName.value.trim() ? [folderName.value.trim()] : []) : folder.value === '' ? [] : paths[Number(folder.value)];
+    const w = wantedFromResult(r, { collection: key, path });
+    openSheetClose?.();
+    await saveWanted((list) => [...list.filter((x) => x.id !== w.id), w]);
+    toast(`Añadido a Por descargar${path.length ? ` › ${path.join(' › ')}` : ''}`);
+    if (r.poster) {
+      try {
+        const blob = await imageLoader(r.poster, w);
+        await store.setCover(w.id, { blob, source: 'poster' });
+        coverUrls.set(w.id, URL.createObjectURL(blob));
+      } catch { /* la carátula se buscará sola */ }
+    }
+    onDone?.();
+  }));
 }
 
 function openSheet(html, onClick) {
@@ -165,13 +316,16 @@ function itemMenu(it) {
       openSheet(moveSheet(it, paths), async (m) => {
         if (m.dataset.path === '') return;
         const path = paths[Number(m.dataset.path)];
-        await saveOverrides((o) => { o.moved = { ...o.moved, [it.id]: path }; });
+        if (it.wanted) await saveWanted((list) => list.map((w) => (w.id === it.id ? { ...w, path } : w)));
+        else await saveOverrides((o) => { o.moved = { ...o.moved, [it.id]: path }; });
+        if (it.wanted) { const y = scrollY; route(); scrollTo(0, y); }
         toast(`Movido a ${path.join(' › ')}`);
       });
     } else if (b.dataset.act === 'delete') {
       openSheet(confirmSheet(it), async (c) => {
         if (!c.dataset.ok) return;
-        await saveOverrides((o) => { o.deleted = [...new Set([...(o.deleted ?? []), it.id])]; });
+        if (it.wanted) { await saveWanted((list) => list.filter((w) => w.id !== it.id)); const y = scrollY; route(); scrollTo(0, y); }
+        else await saveOverrides((o) => { o.deleted = [...new Set([...(o.deleted ?? []), it.id])]; });
         toast(`«${it.title}» eliminado`);
       });
     }
@@ -230,6 +384,9 @@ async function boot() {
   ctx.watch = await store.getWatch();
   ctx.favs = await store.getFavs();
   ctx.news = await store.getNews();
+  ctx.releases = await store.getMeta('releases', {});
+  ctx.episodes = await store.getMeta('episodes', {});
+  ctx.sagaGaps = await store.getMeta('sagaGaps', {});
   navigator.storage?.persist?.().catch(() => {});
   // Las carátulas de versiones anteriores pudieron guardarse corruptas: se vuelven a bajar una vez.
   // covers-v3: se aceptaban resultados de otro año o con otro nombre; se vuelven a buscar (las manuales se conservan).
@@ -271,11 +428,14 @@ async function boot() {
       setTimeout(() => toast(`Vuelve a cargar el .lst de ${names} para aplicar las mejoras`), 800);
     }
   }
+  await checkOwned();
   nav.visit(location.hash || '#/');
   addEventListener('hashchange', onHashChange);
   route();
   startCovers();
   addEventListener('online', startCovers);
+  setTimeout(() => { refreshReleases(); refreshEpisodes(); syncBackground(); askNotifications(); checkNewVersion(); }, 4000);
+  addEventListener('online', () => { refreshReleases(); refreshEpisodes(); });
 }
 
 // Todas las carátulas guardadas se cargan de golpe al abrir: pintar es instantáneo.
@@ -294,6 +454,50 @@ function paintCovers(root = app) {
     if (art) art.style.backgroundImage = `url(${url})`;
     el.classList.add('has-img');
   }
+}
+
+function episodesHomeHtml(byId) {
+  const list = Object.entries(ctx.episodes).filter(([id, e]) => e.newCount > 0 && byId.has(id));
+  if (!list.length) return '';
+  return `<div class="news"><div class="nhead"><b>Episodios nuevos</b></div>${list.map(([id, e]) => `<a class="nrow eprow" href="#/i/${encodeURIComponent(id)}">
+    <span>${esc(byId.get(id).title)}</span><small>${e.newCount === 1 ? '1 nuevo' : `${e.newCount} nuevos`}: ${esc(e.newList.join(', '))}</small></a>`).join('')}</div>`;
+}
+
+// «¿Qué me falta de esta saga?» dentro de una carpeta de películas.
+const sagaName = (n) => n.replace(/^(saga|colecci[oó]n|trilog[ií]a|franquicia)\s+(de\s+)?/i, '').replace(/\s*[([].*$/, '').trim();
+function mountSagaGaps(def, prefix, items, stKey) {
+  const main = app.querySelector('main');
+  if (!main) return;
+  main.insertAdjacentHTML('beforeend', '<div id="saga"></div>');
+  const box = main.querySelector('#saga');
+  const wantedKeys = () => new Set((ctx.wanted ?? []).flatMap((w) => [w.imdb, strictKey(w.title)]).filter(Boolean));
+  const paint = () => {
+    const st = ctx.sagaGaps[stKey];
+    const view = st && !st.loading ? { ...st, list: st.list.map((f) => ({ ...f, wanted: wantedKeys().has(f.imdb) || wantedKeys().has(strictKey(f.title)) })) } : st;
+    box.innerHTML = sagaGapsHtml(view);
+    box.querySelector('#saga-check')?.addEventListener('click', run);
+    box.querySelectorAll('[data-gap]').forEach((b) => b.addEventListener('click', async () => {
+      const f = ctx.sagaGaps[stKey].list[Number(b.dataset.gap)];
+      const r = { key: f.imdb ? `imdb:${f.imdb}` : `wd:${strictKey(f.title)}`, title: f.title, year: f.year, type: 'movie', imdb: f.imdb, alt: [] };
+      await saveWanted((list) => [...list.filter((w) => w.id !== wantedFromResult(r, { collection: def.key }).id), wantedFromResult(r, { collection: def.key, path: prefix })]);
+      toast(`«${f.title}» añadido a Por descargar`);
+      redrawItem();
+    }));
+  };
+  const run = async () => {
+    ctx.sagaGaps[stKey] = { loading: true };
+    paint();
+    try {
+      const list = await sagaMissing(sagaName(prefix[prefix.length - 1]), items.filter((i) => !i.wanted), fetcher);
+      ctx.sagaGaps[stKey] = { list: [...list], found: list.found !== false, checkedAt: Date.now() };
+    } catch {
+      ctx.sagaGaps[stKey] = null;
+      toast('No se pudo buscar la saga. Revisa tu conexión.');
+    }
+    await store.setMeta('sagaGaps', ctx.sagaGaps);
+    paint();
+  };
+  paint();
 }
 
 const allItems = () => Object.values(ctx.collections).flatMap((c) => c.items);
@@ -340,6 +544,7 @@ function route() {
       res.innerHTML = gridHtml(list, viewOpts({ flat: !!st.sort || !!folder }));
       paintCovers(res);
     };
+    if (folder && !/^\d{4}/.test(folder.name) && items.some((i) => i.kind === 'movie')) mountSagaGaps(def, prefix, items, stKey);
     app.querySelector('#q').addEventListener('input', (e) => { st.q = e.target.value; draw(); });
     app.querySelector('#sort').onchange = (e) => { st.sort = e.target.value; draw(); };
     app.querySelector('.filters').addEventListener('click', (e) => {
@@ -361,7 +566,16 @@ function route() {
     if (!it) return go('#/');
     const w = ctx.watch[it.id];
     if (!detCache.has(it.id)) store.getDetails(it.id).then((d) => { detCache.set(it.id, d); if (onItem(it.id)) redrawItem(); });
-    app.innerHTML = itemView(it, ctx.backTo ?? `#/c/${it.collection}`, { watch: w, progress: progressOf(it, w), fav: ctx.favs.includes(it.id), details: detCache.get(it.id) });
+    const isMovieWanted = it.wanted && it.kind === 'movie';
+    app.innerHTML = itemView(it, ctx.backTo ?? `#/c/${it.collection}`, {
+      watch: w, progress: progressOf(it, w), fav: ctx.favs.includes(it.id), details: detCache.get(it.id),
+      releaseHtml: isMovieWanted ? releaseBoxHtml(ctx.releases[it.id], fmtDate, true) : '',
+      episodesHtml: episodeCandidate(it) ? episodesBoxHtml(ctx.episodes[it.id], fmtDate) : '',
+    });
+    if (isMovieWanted && !ctx.releases[it.id]) refreshReleases({ only: it.id });
+    if (episodeCandidate(it) && Date.now() - (ctx.episodes[it.id]?.checkedAt ?? 0) > HALF_DAY) {
+      checkEpisodes(it).then(() => { if (onItem(it.id) && (ctx.episodes[it.id]?.newCount || ctx.episodes[it.id]?.next)) redrawItem(); });
+    }
     detailsQueue.enqueue([it], { first: true });
     app.querySelector('#syn-more')?.addEventListener('click', (e) => {
       const open = app.querySelector('#syn').classList.toggle('clamp');
@@ -378,17 +592,66 @@ function route() {
     queue.enqueue([it], { first: true });
     app.querySelector('#cover-change').onclick = () => openCoverSheet(it);
     const redraw = () => { const y = scrollY; route(); scrollTo(0, y); };
-    app.querySelector('#seen').onclick = async () => { await saveWatch(it.id, toggleSeen(it, ctx.watch[it.id])); redraw(); };
-    app.querySelector('#fav').onclick = async () => {
+    app.querySelector('#seen')?.addEventListener('click', async () => { await saveWatch(it.id, toggleSeen(it, ctx.watch[it.id])); redraw(); });
+    app.querySelector('#fav')?.addEventListener('click', async () => {
       ctx.favs = ctx.favs.includes(it.id) ? ctx.favs.filter((x) => x !== it.id) : [it.id, ...ctx.favs];
       await store.setFavs(ctx.favs);
       redraw();
-    };
+    });
+    app.querySelector('#unwant')?.addEventListener('click', async () => {
+      await saveWanted((list) => list.filter((w) => w.id !== it.id));
+      await store.clearCover(it.id);
+      toast(`«${it.title}» quitado de Por descargar`);
+      goBack(ctx.backTo ?? '#/por-descargar');
+    });
     app.querySelectorAll('[data-sseen]').forEach((b) => {
       b.onclick = async () => { await saveWatch(it.id, toggleSeason(it, ctx.watch[it.id], Number(b.dataset.sseen))); redraw(); };
     });
     paintCovers(app);
     return;
+  } else if (h.startsWith('#/buscar')) {
+    const st = (ctx.onlineState ??= { q: '', type: 'all', results: null });
+    app.innerHTML = searchView(st);
+    const out = app.querySelector('#oresults');
+    const stateOf = () => {
+      const real = allItems().filter((i) => !i.wanted);
+      const wantedIds = new Set((ctx.wanted ?? []).map((w) => w.id));
+      return Object.fromEntries((st.results ?? []).map((r) => {
+        const w = wantedFromResult(r, { collection: '' });
+        return [r.key, wantedIds.has(w.id) ? 'wanted' : markOwned([w], real).owned.length ? 'owned' : ''];
+      }));
+    };
+    const draw = () => { if (st.results) out.innerHTML = onlineResultsHtml(st.results, stateOf()); };
+    const run = async () => {
+      st.q = app.querySelector('#oq').value.trim();
+      if (!st.q) return;
+      out.innerHTML = '<p class="empty">Buscando…</p>';
+      try { st.results = await searchOnline(st.q, st.type, fetcher); draw(); }
+      catch { out.innerHTML = '<p class="empty">No se pudo buscar. Revisa tu conexión.</p>'; }
+    };
+    app.querySelector('#oform').addEventListener('submit', (e) => { e.preventDefault(); app.querySelector('#oq').blur(); run(); });
+    app.querySelector('.filters').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-otype]');
+      if (!b) return;
+      st.type = b.dataset.otype;
+      app.querySelectorAll('[data-otype]').forEach((x) => x.classList.toggle('on', x === b));
+      if (st.q) run();
+    });
+    out.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-res]');
+      if (!b) return;
+      const r = st.results[Number(b.dataset.res)];
+      const s0 = stateOf()[r.key];
+      if (s0 === 'owned') return toast(`Ya tienes «${r.title}»`);
+      if (s0 === 'wanted') return toast('Ya está en Por descargar');
+      openAddSheet(r, draw);
+    });
+    draw();
+    if (st.q && !st.results) run();
+  } else if (h.startsWith('#/por-descargar')) {
+    const groups = COLLECTIONS.map((c) => [c.name, (ctx.collections[c.key]?.items ?? []).filter((i) => i.wanted)]).filter(([, l]) => l.length);
+    app.innerHTML = wantedView(groups, (it) => releaseLine(it));
+    paintCovers(app);
   } else if (h.startsWith('#/pendientes')) {
     const groups = COLLECTIONS.map((c) => [c.name, pendingItems(ctx.collections[c.key]?.items ?? [])]).filter(([, l]) => l.length);
     app.innerHTML = pendingView(groups);
@@ -421,14 +684,16 @@ function route() {
     app.querySelector('#backup-export').onclick = exportBackup;
     app.querySelector('#backup-file').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importBackup(f); };
     app.querySelector('#update-check').onclick = runUpdateCheck;
+    if (ctx.update?.available) runUpdateCheck();
     app.querySelector('#sources-test').onclick = runSourcesTest;
   } else {
     const items = allItems();
     const byId = new Map(items.map((i) => [i.id, i]));
     app.innerHTML = homeView(ctx.collections, {
-      intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items).length,
+      intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
       continueHtml: shelfHtml('Seguir viendo', continueWatching(items, ctx.watch).slice(0, 12), viewOpts()),
       favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),
+      episodesHtml: episodesHomeHtml(byId), update: ctx.update?.available ? ctx.update : null,
     });
     ctx.introDone = true;
     const gq = app.querySelector('#gq'), out = app.querySelector('#home-results'), body = app.querySelector('#home-body');
@@ -437,7 +702,9 @@ function route() {
       out.hidden = !q; body.hidden = !!q;
       if (!q) return;
       const list = searchAll(ctx.collections, q).slice(0, 60);
-      out.innerHTML = gridHtml(list, viewOpts({ flat: true, withCollection: true, emptyText: 'Nada coincide con esa búsqueda.' }));
+      out.innerHTML = gridHtml(list, viewOpts({ flat: true, withCollection: true, emptyText: 'No lo tienes en ningún listado.' }))
+        + `<p class="foot"><button class="btn ghost" id="go-online">Buscar «${esc(q)}» en internet</button></p>`;
+      out.querySelector('#go-online').onclick = () => { ctx.onlineState = { q, type: 'all', results: null }; location.hash = '#/buscar'; };
       paintCovers(out);
     });
     app.querySelector('#news-ok')?.addEventListener('click', async () => { ctx.news = {}; await store.setNews({}); route(); });
@@ -477,6 +744,7 @@ async function importFiles(files) {
   }
   await reloadCollections();
   ctx.news = await store.getNews();
+  await checkOwned();
   route();
   startCovers();
 }
@@ -533,6 +801,14 @@ const currentVersion = async () => hooks.version ?? APP_VERSION;
 // La actualización se descarga dentro de la app (plugin nativo ApkUpdater) y se abre el instalador de Android.
 const apkPlugin = () => window.Capacitor?.Plugins?.ApkUpdater;
 let waitingPermission = false;
+
+// Al abrir: si hay versión nueva sale un aviso en Inicio (y la notificación la pone el runner).
+async function checkNewVersion() {
+  const res = await checkForUpdate(ctx.version, fetcher);
+  if (!res?.available) return;
+  ctx.update = res;
+  if ((location.hash || '#/') === '#/') redrawItem();
+}
 
 async function runUpdateCheck() {
   const out = document.getElementById('update-result');
@@ -625,6 +901,50 @@ function openCoverSheet(item, state = {}) {
     catch { toast('Ese archivo no es una imagen'); return; }
     close();
     toast('Carátula cambiada');
+  };
+  // Elegir un icono de la biblioteca (dashboard-icons, servidos por jsDelivr): útil para programas.
+  let slugs = null;
+  const picker = sheet.querySelector('#icon-picker');
+  const grid = sheet.querySelector('#icon-grid');
+  const iq = sheet.querySelector('#icon-q');
+  const drawIcons = () => {
+    const want = iq.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    const list = want ? slugs.filter((x) => x.replace(/-/g, '').includes(want)) : slugs.slice(0, 0);
+    grid.innerHTML = want ? iconGridHtml(list.slice(0, 60)) : '<p class="empty">Escribe el nombre del programa o la marca.</p>';
+  };
+  sheet.querySelector('#cover-icons').onclick = async () => {
+    picker.hidden = !picker.hidden;
+    if (picker.hidden) return;
+    if (!slugs) {
+      grid.innerHTML = '<p class="empty">Cargando iconos…</p>';
+      try { slugs = await (await fetch('data/icon-slugs.json')).json(); } catch { grid.innerHTML = '<p class="empty">No se pudo cargar la lista de iconos.</p>'; return; }
+    }
+    iq.value = programSearchName(item.title).split(/\s+/)[0] ?? '';
+    drawIcons();
+    iq.focus();
+  };
+  iq.addEventListener('input', () => slugs && drawIcons());
+  grid.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-icon]');
+    if (!b) return;
+    b.disabled = true;
+    try {
+      await setManualCover(item, await imageLoader(`https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/${b.dataset.icon}.png`, { kind: 'program' }));
+      close();
+      toast('Carátula cambiada');
+    } catch { b.disabled = false; toast('No se pudo descargar ese icono. Revisa tu conexión.'); }
+  });
+  // Pegar el enlace de cualquier imagen.
+  const urlRow = sheet.querySelector('#url-row');
+  sheet.querySelector('#cover-url-open').onclick = () => { urlRow.hidden = !urlRow.hidden; if (!urlRow.hidden) sheet.querySelector('#cover-url').focus(); };
+  sheet.querySelector('#cover-url-use').onclick = async () => {
+    const url = sheet.querySelector('#cover-url').value.trim();
+    if (!/^https?:\/\//i.test(url)) { toast('Pega un enlace que empiece por http:// o https://'); return; }
+    try {
+      await setManualCover(item, await imageLoader(url, item));
+      close();
+      toast('Carátula cambiada');
+    } catch { toast('No se pudo usar esa imagen: revisa el enlace.'); }
   };
   const searchBtn = sheet.querySelector('#cover-search');
   if (searchBtn) searchBtn.onclick = async () => {

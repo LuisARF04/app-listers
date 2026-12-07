@@ -20,7 +20,7 @@ window.__cover = { intervalMs: 0, version: '1.0.1', fetcher: async function (url
     : url.includes('anilist') ? { data: { Page: { media: [{ title: { english: JSON.parse(arguments[1].body).variables.s }, startDate: { year: 2000 }, coverImage: { large: 'https://img/x.png' } }] } } }
     : url.includes('kitsu') ? { data: [{ attributes: { canonicalTitle: T, posterImage: { large: 'https://img/x.png' } } }] }
     : url.includes('itunes') ? { results: [{ collectionName: T, trackName: T, artworkUrl100: 'https://img/100x100bb.jpg' }] }
-    : url.includes('media-imdb') ? { d: [{ l: decodeURIComponent(url.split('/x/')[1]).replace(/\.json$/, '').replace(/ \d{4}$/, ''), y: 2017, qid: 'movie', i: { imageUrl: 'https://img/x._V1_.jpg' } }] }
+    : url.includes('media-imdb') ? { d: [{ l: decodeURIComponent(url.split('/x/')[1]).replace(/\.json$/, '').replace(/ \d{4}$/, ''), id: 'tt1234567', y: 2017, qid: 'movie', i: { imageUrl: 'https://img/x._V1_.jpg' } }] }
     : url.includes('jikan') ? { data: [{ title: T, images: { jpg: { large_image_url: 'https://img/x.png' } } }] }
     : url.includes('tvmaze') && url.includes('singlesearch') ? { name: T, summary: '<p>Plot of the show.</p>', genres: ['Drama'], status: 'Ended', network: { name: 'The CW' },
         _embedded: { seasons: [{ number: 1, image: { original: 'https://img/x.png' } }], episodes: Array.from({ length: 23 }, (_, i) => ({ season: 1, number: i + 1 })) } }
@@ -61,6 +61,52 @@ try:
             check(page.locator("[data-folder]").count() == 5, "Marvel muestra sus 5 subcarpetas")
             page.screenshot(path=str(SHOTS / f"{theme}-carpetas.png"))
             if theme == "dark":
+                page.goto(f"http://localhost:{PORT}/index.html#/")
+                page.wait_for_selector("#update-go", timeout=10000)
+                check(page.locator(".news.upd").count() == 1, "aviso de versión nueva en Inicio")
+                # Buscador global → Por descargar (carpeta nueva dentro de Marvel)
+                page.goto(f"http://localhost:{PORT}/index.html#/")
+                page.wait_for_selector("#online-link")
+                page.click("#online-link")
+                page.fill("#oq", "Avengers Doomsday")
+                page.keyboard.press("Enter")
+                page.wait_for_selector("[data-res]", timeout=15000)
+                page.locator("[data-res]", has_text="2017").first.click()
+                page.wait_for_selector("#add-col")
+                page.select_option("#add-col", "marvel")
+                page.fill("#add-folder-name", "Próximos")
+                page.click("#action-sheet [data-ok='1']")
+                page.wait_for_timeout(500)
+                check(page.locator("[data-res] .badge.want").count() == 1, "el resultado queda marcado «por descargar»")
+                page.goto(f"http://localhost:{PORT}/index.html#/por-descargar")
+                page.wait_for_selector("[data-prow]")
+                check(page.locator("[data-prow]", has_text="Avengers Doomsday").count() == 1, "aparece en Por descargar")
+                page.goto(f"http://localhost:{PORT}/index.html#/c/marvel/f/Pr%C3%B3ximos")
+                page.wait_for_selector("[data-card]")
+                check(page.locator("[data-card] .badge.want").count() == 1, "y en su carpeta nueva de Marvel")
+                page.click("[data-card]")
+                page.wait_for_selector("#unwant")
+                page.wait_for_selector("#release .relbox")
+                check(page.locator("#release .relbox").count() == 1, "la ficha por descargar muestra el estreno")
+                page.click("#unwant")
+                page.wait_for_timeout(400)
+                page.goto(f"http://localhost:{PORT}/index.html#/por-descargar")
+                page.wait_for_timeout(300)
+                check(page.locator("[data-prow]").count() == 0, "quitar de Por descargar lo elimina")
+                # Carátula manual de un programa: icono de la biblioteca y enlace de imagen
+                page.goto(f"http://localhost:{PORT}/index.html#/c/programas")
+                page.wait_for_selector("[data-card]")
+                page.click("[data-card]:has-text('Firefox')")
+                page.click("#cover-change")
+                page.click("#cover-icons")
+                page.wait_for_selector("#icon-q")
+                page.fill("#icon-q", "telegram")
+                try: page.wait_for_selector("[data-icon='telegram']", timeout=5000)
+                except Exception: pass
+                check(page.locator("[data-icon='telegram']").count() == 1, "la biblioteca de iconos encuentra Telegram")
+                page.click("#cover-url-open")
+                check(page.locator("#cover-url").is_visible(), "se puede pegar un enlace de imagen")
+                page.keyboard.press("Escape")
                 # Inicio en orden alfabético
                 page.goto(f"http://localhost:{PORT}/index.html#/")
                 page.wait_for_selector("[data-tile]")
@@ -69,6 +115,10 @@ try:
                 # Mantener pulsado: mover y eliminar
                 page.goto(f"http://localhost:{PORT}/index.html#/c/peliculas/f/Sagas/Shrek")
                 page.wait_for_selector("[data-card]")
+                check(page.locator("#saga-check").count() == 1, "la carpeta de saga ofrece «¿Qué me falta?»")
+                page.click("#saga-check")
+                page.wait_for_selector(".saga-gaps .empty:not(:has-text('Buscando'))", timeout=5000)
+                check("saga" in page.locator(".saga-gaps").inner_text().lower(), "responde sobre la saga")
                 n0 = page.locator("[data-card]").count()
                 card = page.locator("[data-card]").first
                 box = card.bounding_box()
@@ -306,7 +356,7 @@ try:
 finally:
     srv.terminate()
 
-errors = [e for e in errors if "https://img/" not in e]  # fotos de muestra de la prueba (no existen)
+errors = [e for e in errors if "https://img/" not in e and "jsdelivr" not in e and "net::ERR" not in e]  # fotos de muestra de la prueba (no existen)
 check(not errors, f"errores de consola: {errors}")
 print("OK" if not fails else f"{len(fails)} fallas")
 sys.exit(1 if fails else 0)

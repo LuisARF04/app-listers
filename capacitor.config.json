@@ -5,6 +5,14 @@
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
+    },
+    "BackgroundRunner": {
+      "label": "com.applisters.catalogo.check",
+      "src": "runners/background.js",
+      "event": "checkIn",
+      "repeat": true,
+      "interval": 60,
+      "autoStart": true
     }
   }
 }

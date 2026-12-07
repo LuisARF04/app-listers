@@ -117,3 +117,16 @@ test('fileTitle: nombre del título según el archivo (otro idioma o nombre comp
   for (const [name, want] of Object.entries(cases)) assert.equal(fileTitle(name), want, name);
   assert.equal(fileTitle('PzN5DVt.png'), null, 'las imágenes no cuentan');
 });
+
+test('las etiquetas de formato o edición no son parte del título', async () => {
+  const { cleanTitle, fileTitle } = await import('../www/js/titles.js');
+  assert.equal(cleanTitle('Misión Imposible REMASTERED [1996] [HD]').title, 'Misión Imposible');
+  assert.equal(cleanTitle('Pecadores WEBRip [2025] [HD]').title, 'Pecadores');
+  assert.equal(cleanTitle('The Green Mile WEBRip [1999]').title, 'The Green Mile');
+  assert.equal(cleanTitle("Blade Runner Director's Cut [1982]").title, 'Blade Runner');
+  assert.equal(cleanTitle('Titanic Remasterizada [1997]').title, 'Titanic');
+  assert.equal(fileTitle('Rápidos y Furiosos 5 EXTENDED (2011) 1080p.mkv'), 'Rápidos y Furiosos 5');
+  assert.equal(fileTitle('La Propuesta WEBRip (2009).mkv'), 'La Propuesta');
+  assert.equal(fileTitle('The.Big.Bang.Theory. .-.S01E01.-.Pilotox265.1080p.vose.es-es.subt.es.GDriveLatinoHD.net.mkv'), 'The Big Bang Theory');
+  assert.equal(cleanTitle('Spider-Man: Remastered Edition Collection [2002]').title.includes('Spider-Man'), true);
+});

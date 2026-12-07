@@ -48,6 +48,11 @@ jobs:
           mkdir -p android/app/src/main/res/xml
           cp native/update_paths.xml android/app/src/main/res/xml/update_paths.xml
           python3 scripts/add_updater.py android/app/src/main/AndroidManifest.xml
+      - name: Background notifications (app closed)
+        run: |
+          set -e
+          python3 scripts/add_background.py android/app/build.gradle android/app/src/main/AndroidManifest.xml
+          grep -n "background-runner" android/app/build.gradle
       - name: Set version
         run: |
           sed -i -E "s/versionCode [0-9]+/versionCode $VERSION_CODE/; s/versionName \"[^\"]*\"/versionName \"$VERSION\"/" android/app/build.gradle

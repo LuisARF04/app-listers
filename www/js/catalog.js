@@ -217,7 +217,7 @@ function dedupe(items) {
 }
 
 // Sube cuando cambia lo que se calcula de cada título: los listados guardados se reconstruyen.
-export const CATALOG_VERSION = 4;
+export const CATALOG_VERSION = 5;
 
 // Las carpetas de tráilers no forman parte del título (ni son temporadas).
 function pruneTrailers(dir) {
@@ -267,12 +267,26 @@ export function buildCatalog(root, collection) {
   if (collection === 'series') {
     for (const [name, dir] of root.dirs) items.push(baseItem(collection, 'series', name, dir, { seasons: seasonsOf(dir, cleanTitle(name).season) }));
     for (const f of root.files) items.push(toolItem(collection, f));
-    return dedupe(mergeSeries(items));
+    return alphabetical(dedupe(mergeSeries(items)));
   }
-  if (collection === 'peliculas') return dedupe(moviesOf(root, collection));
+  if (collection === 'peliculas') return dedupe(sortGroupsAlphabetically(moviesOf(root, collection)));
 
   for (const f of root.files) items.push(toolItem(collection, f));
-  return dedupe(items);
+  // Marvel y DC siguen el orden del listado (cronológico); el resto, alfabético.
+  return ['marvel', 'dc'].includes(collection) ? dedupe(items) : alphabetical(dedupe(items));
+}
+
+const byTitle = (a, b) => a.title.localeCompare(b.title, 'es', { sensitivity: 'base', numeric: true });
+const alphabetical = (items) => [...items].sort(byTitle);
+// En Películas, cada carpeta normal va en orden alfabético; dentro de una saga se respeta su orden.
+function sortGroupsAlphabetically(items) {
+  const groups = new Map();
+  for (const it of items) {
+    const key = (it.path ?? []).join('\u0000');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(it);
+  }
+  return [...groups.values()].flatMap((list) => (list[0].path?.length > 1 ? list : alphabetical(list)));
 }
 
 // Varias partes de un mismo listado se juntan en un solo árbol antes de construir el catálogo.

@@ -2,6 +2,10 @@
 
 const VIDEO_EXT = /\.(mkv|mp4|avi|mov|ts|m4v|wmv)$/i;
 
+// Etiquetas de formato, origen o edición que a veces se cuelan en el nombre (no son parte del título).
+const FORMAT_WORDS = /\s+(?:WEB[-. ]?Rip|WEB[-. ]?DL|BR[-. ]?Rip|BD[-. ]?Rip|HD[-. ]?Rip|DVD[-. ]?Rip|HDTV|REMASTER(?:ED)?|Remasterizad[oa]|EXTENDED|Extendida|UNRATED|REPACK|PROPER|IMAX|Director'?s\s+Cut|Montaje\s+del\s+director|(?:2160|1080|720|480)p|x26[45]|HEVC|Dual|Latino)\b/gi;
+export const stripFormatWords = (t) => String(t).replace(FORMAT_WORDS, ' ').replace(/\s+/g, ' ').trim();
+
 export function cleanTitle(raw) {
   let s = String(raw).trim();
 
@@ -25,7 +29,7 @@ export function cleanTitle(raw) {
     s = s.slice(0, v.index);
   }
 
-  s = s.replace(/_\s/g, ': ').replace(/\s+/g, ' ').trim();
+  s = stripFormatWords(s.replace(/_\s/g, ': ').replace(/\s+/g, ' ').trim());
   return { title: s, year, years, season, version };
 }
 
@@ -72,12 +76,13 @@ export function parseNsp(fileName) {
 
 // Nombre del título tal como lo trae un archivo de vídeo o de juego (suele ser el otro idioma o el nombre completo).
 const VIDEO = /\.(mkv|mp4|avi|m4v|mov|wmv|ts|nsp|nsz|xci|xcz)$/i;
-const CUT = /\s(?:-\s*)?(?:S\d{1,2}\s?E\d+|S\d{1,2}\b|\d{3,4}\b|WEB-?DL|BR-?rip|BD-?rip|HDTV|1080p|720p|2160p|4K|x26[45]|HEVC|IMAX|Dual|Latino|FHD|NF|MAX|CR|UNRATED|AMZN|DSNP|HMAX|ATVP|PCOK)/i;
+const CUT = /\s(?:-\s*)?(?:S\d{1,2}\s?E\d+|S\d{1,2}\b|\d{3,4}\b|WEB-?DL|BR-?rip|BD-?rip|HDTV|1080p|720p|2160p|4K|x26[45]|HEVC|IMAX|Dual|Latino|FHD|NF|MAX|CR|UNRATED|AMZN|DSNP|HMAX|ATVP|PCOK|WEB-?Rip|HDRip|DVDRip|REMASTER(?:ED)?|Remasterizad[oa]|EXTENDED|Extendida|REPACK|PROPER|Director'?s\s+Cut)/i;
 const CUT_CASE = /\siT\b/; // etiqueta de iTunes: solo así, en minúscula-mayúscula («It» es una palabra normal)
 export function fileTitle(name) {
   if (!VIDEO.test(name)) return null;
   let t = name.replace(/\.[^.]+$/, '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
-  if (!/\s/.test(t.trim()) && (t.match(/\./g) ?? []).length >= 2) t = t.replace(/\./g, ' ');
+  const dots = (t.match(/\./g) ?? []).length;
+  if ((!/\s/.test(t.trim()) && dots >= 2) || dots >= 4) t = t.replace(/\./g, ' ');
   t = ` ${t.replace(/_\s*/g, ': ')} `;
   for (const re of [CUT, CUT_CASE]) {
     const m = re.exec(t);

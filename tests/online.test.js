@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { searchOnline, wantedFromResult, applyWanted, markOwned } from '../www/js/online.js';
+
+const res = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+function fake(routes) {
+  const f = async (url, opts) => { f.calls.push(url); const r = routes[url]; return typeof r === 'function' ? r(opts) : r ?? res(null, 404); };
+  f.calls = [];
+  return f;
+}
+const WD = 'https://www.wikidata.org/w/api.php?';
+
+test('searchOnline: IMDb (con tipo) + puente en español, sin duplicados', async () => {
+  const f = fake({
+    'https://v3.sg.media-imdb.com/suggestion/x/Avengers%20Doomsday.json': res({ d: [
+      { id: 'tt21357150', l: 'Avengers: Doomsday', y: 2026, qid: 'movie', i: { imageUrl: 'https://m/AD._V1_.jpg' } },
+      { id: 'nm0000375', l: 'Robert Downey Jr.' },
+      { id: 'tt999', l: 'Avengers Assemble', y: 2010, qid: 'tvSeries', i: { imageUrl: 'https://m/AA._V1_.jpg' } }] }),
+    [`${WD}action=wbsearchentities&search=Avengers%20Doomsday&language=es&uselang=es&type=item&limit=7&format=json&origin=*`]: res({ search: [
+      { id: 'Q1', label: 'Avengers: Doomsday', description: 'película de 2026' }] }),
+    [`${WD}action=wbgetclaims&entity=Q1&property=P345&format=json&origin=*`]: res({ claims: { P345: [{ mainsnak: { datavalue: { value: 'tt21357150' } } }] } }),
+  });
+  const r = await searchOnline('Avengers Doomsday', 'all', f);
+  assert.deepEqual(r.map((x) => [x.title, x.year, x.type, x.imdb]), [
+    ['Avengers: Doomsday', 2026, 'movie', 'tt21357150'],
+    ['Avengers Assemble', 2010, 'series', 'tt999'],
+  ]);
+  assert.equal(r[0].poster, 'https://m/AD._V1_QL80_UX500_.jpg');
+});
+
+test('searchOnline: un título en español que IMDb no entiende llega por Wikidata', async () => {
+  const f = fake({
+    [`${WD}action=wbsearchentities&search=La%20Propuesta&language=es&uselang=es&type=item&limit=7&format=json&origin=*`]: res({ search: [
+      { id: 'Q5', label: 'La propuesta', description: 'película de 2009 dirigida por Anne Fletcher' }] }),
+    [`${WD}action=wbgetclaims&entity=Q5&property=P345&format=json&origin=*`]: res({ claims: { P345: [{ mainsnak: { datavalue: { value: 'tt1041829' } } }] } }),
+    'https://v3.sg.media-imdb.com/suggestion/x/tt1041829.json': res({ d: [{ id: 'tt1041829', l: 'The Proposal', y: 2009, qid: 'movie', i: { imageUrl: 'https://m/P._V1_.jpg' } }] }),
+  });
+  const [x] = await searchOnline('La Propuesta', 'movie', f);
+  assert.deepEqual([x.title, x.year, x.type, x.imdb], ['La propuesta', 2009, 'movie', 'tt1041829']);
+});
+
+test('searchOnline: animes por AniList', async () => {
+  const f = fake({ 'https://graphql.anilist.co': res({ data: { Page: { media: [{ id: 5, title: { english: 'Frieren', romaji: 'Sousou no Frieren' }, startDate: { year: 2023 }, coverImage: { large: 'https://a/f.jpg' } }] } } }) });
+  const [x] = await searchOnline('Frieren', 'anime', f);
+  assert.deepEqual([x.title, x.type, x.anilist, x.poster], ['Frieren', 'anime', 5, 'https://a/f.jpg']);
+});
+
+test('wantedFromResult y applyWanted: aparece en su colección y carpeta, y en colecciones nuevas', () => {
+  const w1 = wantedFromResult({ key: 'imdb:tt1', title: 'Avengers: Doomsday', year: 2026, type: 'movie', imdb: 'tt1', poster: 'P' }, { collection: 'marvel', path: ['Por descargar'] });
+  assert.deepEqual([w1.id, w1.kind, w1.collection, w1.path], ['w-imdb-tt1', 'movie', 'marvel', ['Por descargar']]);
+  const w2 = wantedFromResult({ key: 'anilist:5', title: 'Frieren', year: 2023, type: 'anime', anilist: 5 }, { collection: 'c-ver-luego', path: [] });
+  const cols = applyWanted({ marvel: { meta: {}, items: [{ id: 'x', title: 'Thor' }] } }, [w1, w2]);
+  assert.deepEqual(cols.marvel.items.map((i) => i.title), ['Thor', 'Avengers: Doomsday']);
+  assert.equal(cols.marvel.items[1].status, 'wanted');
+  assert.equal(cols.marvel.items[1].group, 'Por descargar');
+  assert.deepEqual(cols['c-ver-luego'].items.map((i) => [i.title, i.kind]), [['Frieren', 'series']]);
+});
+
+test('markOwned: lo que estaba por descargar y ya aparece en un listado', () => {
+  const wanted = [
+    { id: 'w1', title: 'Avengers: Doomsday', year: 2026, kind: 'movie' },
+    { id: 'w2', title: 'La Propuesta', year: 2009, kind: 'movie', alt: ['The Proposal'] },
+    { id: 'w3', title: 'Frieren', year: 2023, kind: 'series' },
+  ];
+  const items = [
+    { id: 'a', title: 'Avengers Doomsday', year: 2026, kind: 'movie' },
+    { id: 'b', title: 'The Proposal', year: 2009, kind: 'movie' },
+    { id: 'c', title: 'Frieren', year: 2015, kind: 'series' },
+  ];
+  const { owned, remaining } = markOwned(wanted, items);
+  assert.deepEqual(owned.map((o) => [o.wanted.id, o.item.id]), [['w1', 'a'], ['w2', 'b']]);
+  assert.deepEqual(remaining.map((w) => w.id), ['w3'], 'otro año: no es el mismo');
+});

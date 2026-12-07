@@ -25,12 +25,12 @@ const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
 const wikiHit = (src) => res({ originalimage: { source: src } });
 
 test('coverSourcesFor lists the fallback chain per kind', () => {
-  assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'shikimori', 'puente', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['puente', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('series', 'series', 'A')), ['puente', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['ecured', 'puente', 'wikipedia-es', 'tvmaze', 'imdb']);
-  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'imdb', 'wikipedia-es', 'wikipedia']);
-  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('animes', 'series', 'A')), ['anilist', 'kitsu', 'shikimori', 'puente', 'puente-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['puente', 'puente-es', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('series', 'series', 'A')), ['puente', 'puente-es', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['ecured', 'puente', 'puente-es', 'wikipedia-es', 'tvmaze', 'imdb']);
+  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'wikipedia-es', 'wikipedia']);
+  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'wikipedia-es', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['switch', 'eshop', 'wikipedia', 'imdb', 'wikipedia-es']);
   assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['iconos', 'wikidata']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);
@@ -150,7 +150,7 @@ test('testSources reports each source as ok or failing', async () => {
   const by = Object.fromEntries(out.map((r) => [r.source, r.ok]));
   assert.equal(by.tvmaze, true);
   assert.equal(by.kitsu, false);
-  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'shikimori', 'imdb', 'wikidata', 'ecured', 'puente', 'switch', 'eshop', 'iconos', 'tvmaze', 'wikipedia', 'wikipedia-es']);
+  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'shikimori', 'imdb', 'wikidata', 'ecured', 'puente', 'switch', 'eshop', 'iconos', 'puente-es', 'tvmaze', 'wikipedia', 'wikipedia-es']);
 });
 
 const opts = (fetcher, store, extra = {}) => ({ fetcher, store, intervalMs: 0, retryMs: 0, imageLoader: async (u) => `BLOB(${u})`, ...extra });
@@ -561,4 +561,16 @@ test('carreras: dentro de un mismo nivel gana el primero que acierta, sin espera
   const got = await findCoverUrl(it('peliculas', 'movie', 'Coco', 2017), f);
   assert.equal(got.source, 'imdb');
   assert.equal(slowDone, false, 'no esperó a Wikidata');
+});
+
+test('puente en español: Wikipedia en español → Wikidata → IMDb', async () => {
+  const ES = 'https://es.wikipedia.org/w/api.php?';
+  const f = fake({
+    [`${ES}action=query&generator=search&gsrsearch=El%20Bueno%2C%20el%20Feo%20y%20el%20Malo&gsrlimit=5&prop=pageprops%7Cdescription&ppprop=wikibase_item&format=json&origin=*`]: res({ query: { pages: {
+      7: { index: 2, title: 'El bueno, el feo y el malo (banda sonora)', description: 'álbum de 1966', pageprops: { wikibase_item: 'Q8' } },
+      5: { index: 1, title: 'El bueno, el feo y el malo', description: 'película de 1966 dirigida por Sergio Leone', pageprops: { wikibase_item: 'Q9' } } } } }),
+    [`${WD}action=wbgetclaims&entity=Q9&property=P345&format=json&origin=*`]: res({ claims: { P345: [{ mainsnak: { datavalue: { value: 'tt0060196' } } }] } }),
+    'https://v3.sg.media-imdb.com/suggestion/x/tt0060196.json': res({ d: [{ id: 'tt0060196', l: 'The Good, the Bad and the Ugly', y: 1966, i: { imageUrl: 'https://m/GBU._V1_.jpg' } }] }),
+  });
+  assert.deepEqual(await findCoverUrl(it('peliculas', 'movie', 'El Bueno, el Feo y el Malo', 1966), f), { url: 'https://m/GBU._V1_QL80_UX500_.jpg', source: 'puente-es' });
 });

@@ -13,7 +13,12 @@ const COLLECTION_LIST = [
   { key: 'programas', name: 'Programas PC', hue: 265, icon: 'window' },
 ];
 // En el inicio y en Ajustes las colecciones van en orden alfabético.
-export const COLLECTIONS = [...COLLECTION_LIST].sort((x, y) => x.name.localeCompare(y.name, 'es'));
+export const COLLECTIONS = [];
+// Colecciones de la app más las que crea la persona (desde el buscador global), en orden alfabético.
+export function setCustomCollections(custom = []) {
+  COLLECTIONS.splice(0, COLLECTIONS.length, ...[...COLLECTION_LIST, ...custom].sort((x, y) => x.name.localeCompare(y.name, 'es')));
+}
+setCustomCollections();
 
 export const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -98,8 +103,9 @@ export function homeView(collections, o = {}) {
       <span class="hname">${esc(c.name)}<small>${items.length ? `${plural(items.length, 'título', 'títulos')} · ${fmtBytes(b)}` : 'Sin listado'}</small></span>
       ${icon('chev')}</a>`;
   }).join('');
-  const news = Object.entries(o.news ?? {});
-  const newsHtml = news.length ? `<div class="news"><div class="nhead"><b>Novedades del último listado</b><button class="btn ghost" id="news-ok">Entendido</button></div>
+  const news = Object.entries(o.news ?? {}).filter(([k]) => !k.startsWith('_'));
+  const ownedNews = o.news?._owned?.length ? `<div class="nrow"><span>Ya lo tienes</span><small>${o.news._owned.slice(0, 6).map(esc).join(', ')}${o.news._owned.length > 6 ? '…' : ''} (estaba en Por descargar)</small></div>` : '';
+  const newsHtml = news.length || ownedNews ? `<div class="news"><div class="nhead"><b>Novedades del último listado</b><button class="btn ghost" id="news-ok">Entendido</button></div>${ownedNews}
     ${news.map(([k, n]) => `<div class="nrow"><span>${esc(COLLECTIONS.find((c) => c.key === k)?.name ?? k)}</span><small>${[
       n.added.length ? `${plural(n.added.length, 'título nuevo', 'títulos nuevos')}: ${n.added.slice(0, 4).map((x) => esc(x.title)).join(', ')}${n.added.length > 4 ? '…' : ''}` : '',
       n.grown.length ? `nuevos episodios en ${n.grown.slice(0, 4).map((x) => `${esc(x.title)} (+${x.episodes})`).join(', ')}${n.grown.length > 4 ? '…' : ''}` : '',
@@ -110,11 +116,19 @@ export function homeView(collections, o = {}) {
     <div class="search gsearch">${icon('search')}<input id="gq" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar en todo" aria-label="Buscar en todas las colecciones" value="${esc(o.query ?? '')}"></div>
     <div id="home-results" hidden></div>
     <div id="home-body">
+    ${o.update ? `<div class="news upd"><div class="nhead"><b>Lister ${esc(o.update.version)} disponible</b><a class="btn" href="#/ajustes" id="update-go">Actualizar</a></div></div>` : ''}
     ${newsHtml}
+    ${o.episodesHtml ?? ''}
     <div class="stats"><div><b>${fmtN(titles)}</b><span>títulos</span></div><div><b>${fmtN(files)}</b><span>archivos</span></div><div><b>${fmtBytes(bytes)}</b><span>en total</span></div></div>
     ${o.continueHtml ?? ''}${o.favsHtml ?? ''}
     <h2 class="sec">Colecciones</h2>
     <nav class="group">${rows}</nav>
+    <nav class="group gap"><a class="hrow" href="#/buscar" id="online-link" style="--h:210;--i:6">
+      <span class="hico">${icon('search')}</span>
+      <span class="hname">Buscar en internet<small>Encuentra lo que no tienes y añádelo a «Por descargar»</small></span>${icon('chev')}</a>
+      <a class="hrow" href="#/por-descargar" id="wanted-link" style="--h:280;--i:6">
+      <span class="hico">${icon('clock')}</span>
+      <span class="hname">Por descargar<small>${o.wantedCount ? plural(o.wantedCount, 'título', 'títulos') : 'Vacío'}</small></span>${icon('chev')}</a></nav>
     <nav class="group gap"><a class="hrow" href="#/pendientes" id="pending-link" style="--h:38;--i:6">
       <span class="hico">${icon('clock')}</span>
       <span class="hname">Pendientes<small>${o.pendingCount ? `${plural(o.pendingCount, 'título incompleto o en emisión', 'títulos incompletos o en emisión')}` : 'Todo está completo'}</small></span>${icon('chev')}</a></nav>
@@ -140,6 +154,7 @@ export function pendingView(groups) {
 function subline(it) {
   const bits = [];
   if (it.year) bits.push(it.year);
+  if (it.wanted) return [...bits, 'Por descargar'].join(' · ');
   if (it.kind === 'series' && it.seasons.length > 1) bits.push(plural(it.seasons.length, 'temporada', 'temporadas'));
   else if (it.kind === 'series') bits.push(plural(it.seasons.reduce((s, x) => s + x.episodes, 0), 'episodio', 'episodios'));
   if (it.version) bits.push(`v${it.version}`);
@@ -153,7 +168,8 @@ export function posterHtml(it, o = {}) {
   const g = generatedCover(it.title, it.kind);
   const badge = it.status === 'empty' ? '<span class="badge empty">sin descargar</span>'
     : it.status === 'partial' ? '<span class="badge">incompleto</span>'
-    : it.status === 'airing' ? '<span class="badge live">en emisión</span>' : '';
+    : it.status === 'airing' ? '<span class="badge live">en emisión</span>'
+    : it.status === 'wanted' ? '<span class="badge want">por descargar</span>' : '';
   const w = o.watch?.[it.id];
   const p = o.progress?.(it, w);
   const seen = w?.seen ? `<span class="seen" title="Visto">${icon('check')}</span>` : '';
@@ -293,11 +309,16 @@ export function itemView(it, backHref, o = {}) {
   return `${bar({ title: it.title, back: backHref })}<main>
     <div class="hero"><div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}">${posterInner(g)}</div>
       <div><h2>${esc(it.title)}</h2><div class="facts">${facts}</div><p>${status}</p></div></div>
-    <div class="actions">
+    ${it.wanted ? `<div class="actions">
+      <button class="btn ghost danger" id="unwant">Quitar de Por descargar</button>
+      <button class="btn ghost" id="cover-change">Cambiar carátula</button>
+    </div>
+    <div id="release">${o.releaseHtml ?? ''}</div>` : `<div class="actions">
       <button class="btn${w?.seen ? '' : ' ghost'}" id="seen" aria-pressed="${!!w?.seen}">${icon('check')}${w?.seen ? 'Visto' : 'Marcar como visto'}</button>
       <button class="btn ghost${o.fav ? ' fav' : ''}" id="fav" aria-pressed="${!!o.fav}" aria-label="Favorito">${icon('star')}${o.fav ? 'Favorito' : 'Añadir a favoritos'}</button>
       <button class="btn ghost" id="cover-change">Cambiar carátula</button>
-    </div>
+    </div>`}
+    ${o.episodesHtml ?? ''}
     ${p.total > 1 ? `<div class="prog"><span>${p.done} de ${p.total} temporadas vistas</span><span class="updbar"><i style="width:${Math.round((p.done / p.total) * 100)}%"></i></span></div>` : ''}
     ${infoHtml(o.details)}
     ${det}${it.seasons.map((x, i) => seasonHtml(x, it, i, w, o.details)).join('')}</main>`;
@@ -318,12 +339,28 @@ export function coverSheet({ canSearch, candidates, message }) {
     ${list}
     <label class="btn ghost" for="cover-file">Elegir de la galería</label>
     <input id="cover-file" type="file" accept="image/*" hidden>
+    <button class="btn ghost" id="cover-icons">Elegir un icono</button>
+    <div id="icon-picker" hidden>
+      <input id="icon-q" class="field" type="search" placeholder="Buscar icono (ej. firefox, telegram)" aria-label="Buscar icono" autocomplete="off">
+      <div id="icon-grid" class="icons"></div>
+    </div>
+    <button class="btn ghost" id="cover-url-open">Pegar enlace de imagen</button>
+    <div id="url-row" class="urlrow" hidden>
+      <input id="cover-url" class="field" type="url" inputmode="url" placeholder="https://…/imagen.jpg" aria-label="Enlace de la imagen">
+      <button class="btn" id="cover-url-use">Usar</button>
+    </div>
     <button class="btn ghost" id="cover-close">Cerrar</button></div></div>`;
+}
+
+const ICON_CDN = 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/';
+export function iconGridHtml(slugs) {
+  if (!slugs.length) return '<p class="empty">Ningún icono con ese nombre.</p>';
+  return slugs.map((s) => `<button class="icon-pick" data-icon="${esc(s)}" aria-label="${esc(s)}"><img src="${ICON_CDN}${esc(s)}.png" alt="" loading="lazy" onerror="this.parentNode.remove()"><small>${esc(s.replace(/-/g, ' '))}</small></button>`).join('');
 }
 
 export const SOURCE_LABELS = {
   anilist: 'AniList', kitsu: 'Kitsu', tvmaze: 'TVMaze',
-  wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', wikidata: 'Wikidata (logos)', puente: 'Wikidata → IMDb', switch: 'Nintendo (iconos)', eshop: 'eShop Nintendo', iconos: 'Iconos (jsDelivr)', ecured: 'EcuRed',
+  wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', wikidata: 'Wikidata (logos)', puente: 'Wikidata → IMDb', 'puente-es': 'Wikipedia (es) → IMDb', switch: 'Nintendo (iconos)', eshop: 'eShop Nintendo', iconos: 'Iconos (jsDelivr)', ecured: 'EcuRed',
 };
 
 export function sourcesResultHtml(list) {
@@ -411,4 +448,87 @@ export function coversView({ rows, filter }) {
     <nav class="tabs" aria-label="Filtrar">${tabs.map(([f, label, n]) =>
       `<a class="tab${filter === f ? ' on' : ''}" href="#/ajustes/caratulas${f ? `/${f}` : ''}" data-tab="${f}">${label} <span class="count">${fmtN(n)}</span></a>`).join('')}</nav>
     ${list}</main>`;
+}
+
+const TYPE_LABELS = { movie: 'Película', series: 'Serie', anime: 'Anime', game: 'Juego' };
+
+export function searchView(st = {}) {
+  const types = [['all', 'Todo'], ['movie', 'Películas'], ['series', 'Series'], ['anime', 'Animes'], ['game', 'Juegos']];
+  return `${bar({ title: 'Buscar en internet', back: '#/' })}<main>
+    <form class="search" id="oform" role="search"><input id="oq" type="search" inputmode="search" enterkeyhint="search" autocomplete="off"
+      placeholder="Película, serie, anime o juego" aria-label="Buscar en internet" value="${esc(st.q ?? '')}"></form>
+    <div class="filters">${types.map(([v, l]) => `<button class="chip${(st.type ?? 'all') === v ? ' on' : ''}" data-otype="${v}">${l}</button>`).join('')}</div>
+    <div id="oresults">${st.q ? '' : '<p class="empty">Busca cualquier título, aunque no lo tengas, para añadirlo a «Por descargar».</p>'}</div></main>`;
+}
+
+export function onlineResultsHtml(results, state = {}) {
+  if (!results.length) return '<p class="empty">Nada encontrado. Prueba con el nombre en inglés o en español.</p>';
+  return `<div class="grid">${results.map((r, i) => {
+    const s = state[r.key];
+    return `<button class="card ores" data-res="${i}">
+      <span class="poster" style="--h:220">${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+        ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : s === 'wanted' ? '<span class="badge want">por descargar</span>' : ''}</span>
+      <h3>${esc(r.title)}</h3><div class="sub">${[r.year, TYPE_LABELS[r.type]].filter(Boolean).join(' · ')}</div></button>`;
+  }).join('')}</div>`;
+}
+
+export function addWantedSheet(r, cols, defaultKey) {
+  return `<div class="sheet" id="action-sheet" role="dialog" aria-label="Añadir a Por descargar"><div>
+    <strong>Añadir «${esc(r.title)}»${r.year ? ` (${r.year})` : ''}</strong>
+    <label class="lbl" for="add-col">Colección</label>
+    <select id="add-col" class="field">${cols.map((c) => `<option value="${esc(c.key)}"${c.key === defaultKey ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+      <option value="__new">Nueva colección…</option></select>
+    <input id="add-col-name" class="field" placeholder="Nombre de la colección nueva" hidden>
+    <label class="lbl" for="add-folder">Carpeta</label>
+    <select id="add-folder" class="field"></select>
+    <input id="add-folder-name" class="field" placeholder="Nombre de la carpeta" value="Por descargar">
+    <button class="btn" data-ok="1">Añadir a Por descargar</button>
+    <button class="btn ghost" data-ok="">Cancelar</button></div></div>`;
+}
+
+export function folderOptions(paths) {
+  return `<option value="__new" selected>Carpeta nueva (escribe su nombre)</option><option value="">Sin carpeta</option>${paths.map((p, i) => `<option value="${i}">${esc(p.join(' › '))}</option>`).join('')}`;
+}
+
+// Estreno de un título «por descargar»: en cines, en digital y de dónde sale la fecha.
+export function releaseBoxHtml(r, fmt, loading) {
+  if (loading && !r) return '<div class="relbox"><small>Buscando fechas de estreno…</small></div>';
+  if (!r || (!r.theater && !r.digital)) return '<div class="relbox"><small>Sin fechas de estreno todavía.</small></div>';
+  const dig = r.digital ? `${r.digitalConfirmed ? '' : '~'}${fmt(r.digital)}` : 'sin fecha';
+  const src = r.digitalConfirmed ? `confirmada (${esc(r.digitalSource)})` : r.digital ? 'estimada: unos 60 días después del cine' : '';
+  return `<div class="relbox"><div><span>En cines</span><b>${r.theater ? fmt(r.theater) : 'sin fecha'}</b></div>
+    <div><span>En digital</span><b>${dig}</b></div>${src ? `<small>Fecha digital ${src}. Te aviso cuando se confirme o salga.</small>` : ''}</div>`;
+}
+
+// Episodios ya emitidos que no tienes y el próximo que sale.
+export function episodesBoxHtml(ep, fmt) {
+  if (!ep || (!ep.newCount && !ep.next)) return '';
+  const rows = [];
+  if (ep.newCount) rows.push(`<div><span>Episodios nuevos</span><b>${ep.newCount} (${esc(ep.newList.join(', '))}${ep.newCount > ep.newList.length ? '…' : ''})</b></div>`);
+  if (ep.next) rows.push(`<div><span>Próximo</span><b>T${ep.next.season}E${ep.next.number}${ep.next.date ? ` · ${fmt(ep.next.date)}` : ''}</b></div>`);
+  return `<div class="relbox">${rows.join('')}<small>Según TVMaze, comparado con tu listado.</small></div>`;
+}
+
+// Películas de la saga que no tienes.
+export function sagaGapsHtml(state) {
+  if (!state) return '<div class="saga-gaps"><button class="btn ghost" id="saga-check">¿Qué me falta de esta saga?</button></div>';
+  if (state.loading) return '<div class="saga-gaps"><p class="empty">Buscando la saga…</p></div>';
+  if (!state.list.length) return `<div class="saga-gaps"><p class="empty">${state.found ? 'Tienes toda la saga.' : 'No encontré esta saga en Wikidata.'}</p></div>`;
+  return `<div class="saga-gaps"><h2 class="sec">Te falta <span class="count">${state.list.length}</span></h2>
+    ${state.list.map((f, i) => `<div class="crow ghost"><div class="ctext"><b>${esc(f.title)}</b><small>${[f.year, f.upcoming ? 'próximamente' : ''].filter(Boolean).join(' · ')}</small></div>
+      ${f.wanted ? '<span class="badge want">Por descargar</span>' : `<button class="btn ghost" data-gap="${i}">Añadir</button>`}</div>`).join('')}</div>`;
+}
+
+export function wantedView(groups, releaseLine) {
+  const body = groups.length ? groups.map(([name, list]) => `<h2 class="sec">${esc(name)} <span class="count">${list.length}</span></h2>
+    ${list.map((it) => {
+      const g = generatedCover(it.title, it.kind);
+      return `<div class="crow" role="link" tabindex="0" data-href="#/i/${encodeURIComponent(it.id)}" data-prow>
+        <div class="poster" data-cover="${esc(it.id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(g.initials)}</span></div>
+        <div class="ctext"><b>${esc(it.title)}</b><small>${esc([it.year, ...(it.path ?? [])].filter(Boolean).join(' · '))}</small>
+          ${releaseLine(it) ? `<small class="rel">${releaseLine(it)}</small>` : ''}</div></div>`;
+    }).join('')}`).join('')
+    : '<p class="empty">Nada por descargar. Usa «Buscar en internet» para añadir títulos.</p>';
+  return `${bar({ title: 'Por descargar', back: '#/' })}<main>
+    <p><a class="btn ghost" href="#/buscar">Buscar en internet</a></p>${body}</main>`;
 }
