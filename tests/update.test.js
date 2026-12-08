@@ -41,3 +41,8 @@ test('parseLatestRelease: etiqueta v1.0.5-12 (número de compilación) → versi
   const r = parseLatestRelease({ tag_name: 'v1.0.5-12', assets: [{ name: 'Lister.apk', browser_download_url: 'https://x/Lister.apk' }] });
   assert.equal(r.version, '1.0.5');
 });
+
+test('parseLatestRelease prefiere Stash.apk y sigue aceptando Lister.apk', () => {
+  const both = { tag_name: 'v1.2.2-30', assets: [{ name: 'Lister.apk', browser_download_url: 'https://x/Lister.apk' }, { name: 'Stash.apk', browser_download_url: 'https://x/Stash.apk' }] };
+  assert.deepEqual(parseLatestRelease(both), { version: '1.2.2', url: 'https://x/Stash.apk' });
+});

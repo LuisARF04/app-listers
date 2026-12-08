@@ -18,19 +18,15 @@ export async function shrinkImage(blob, maxW = 360, { alpha = false } = {}) {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('imagen-corrupta'))), alpha ? 'image/png' : 'image/jpeg', 0.85));
 }
 
-// Descarga nativa de Android: sin CORS y con bytes exactos (el fetch parcheado de Capacitor
-// estropea los archivos binarios). Usa la carpeta privada de la app: no pide permisos.
+// Descarga nativa de Android (CapacitorHttp, incluido en Capacitor): sin CORS y con bytes exactos,
+// porque el fetch parcheado estropea los archivos binarios. No guarda nada en el teléfono.
 async function nativeDownload(url) {
-  const fs = window.Capacitor?.Plugins?.Filesystem;
-  if (!fs?.downloadFile || !fs?.readFile) return null;
-  const path = `tmp-covers/${Date.now()}-${Math.random().toString(36).slice(2)}.img`;
-  await fs.downloadFile({ url, path, directory: 'CACHE', recursive: true });
-  try {
-    const { data } = await fs.readFile({ path, directory: 'CACHE' });
-    return await (await fetch(`data:application/octet-stream;base64,${data}`)).blob();
-  } finally {
-    fs.deleteFile?.({ path, directory: 'CACHE' }).catch(() => {});
-  }
+  const http = window.Capacitor?.isNativePlatform?.() ? window.Capacitor?.Plugins?.CapacitorHttp : null;
+  if (!http?.request) return null;
+  const r = await http.request({ url, method: 'GET', responseType: 'blob', headers: { 'User-Agent': 'Stash-Android' } });
+  if (r.status < 200 || r.status >= 300) throw new Error(`imagen ${r.status}`);
+  if (typeof r.data !== 'string' || !r.data) return null;
+  return (await fetch(`data:application/octet-stream;base64,${r.data}`)).blob();
 }
 
 export function makeImageLoader(fetcher) {

@@ -263,3 +263,17 @@ test('monthlySeries: fuera reality, documentales y concursos', async () => {
   const f = async (url) => (url.includes('date=2026-12-09') && url.includes('/web?') ? res(eps) : res([]));
   assert.deepEqual((await monthlySeries(f, ['netflix'], NOW)).map((x) => x.title), ['Cartoon', 'Drama']);
 });
+
+import { monthlySwitchGames } from '../www/js/estrenos.js';
+test('monthlySwitchGames: juegos de Switch (original) que salen este mes, del eShop', async () => {
+  let asked = '';
+  const f = async (url) => { asked = decodeURIComponent(url); return res({ response: { docs: [
+    { fs_id: '1', title: 'Kirby Nuevo', dates_released_dts: ['2026-12-04T00:00:00Z'], image_url_sq_s: 'https://img/k.jpg', playable_on_txt: ['HAC', 'BEE'] },
+    { fs_id: '2', title: 'Solo Switch 2', dates_released_dts: ['2026-12-05T00:00:00Z'], playable_on_txt: ['BEE'] },
+    { fs_id: '3', title: 'Enero', dates_released_dts: ['2027-01-02T00:00:00Z'], playable_on_txt: ['HAC'] },
+    { fs_id: '1', title: 'Kirby Nuevo', dates_released_dts: ['2026-12-04T00:00:00Z'], playable_on_txt: ['HAC'] }] } }); };
+  const r = await monthlySwitchGames(f, NOW);
+  assert.match(asked, /playable_on_txt:"?HAC/);
+  assert.match(asked, /dates_released_dts:\[2026-12-01T00:00:00Z TO 2027-01-01T00:00:00Z/);
+  assert.deepEqual(r.map((x) => [x.title, x.date, x.kind, x.poster]), [['Kirby Nuevo', '2026-12-04', 'game', 'https://img/k.jpg']]);
+});

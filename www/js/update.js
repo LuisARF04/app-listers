@@ -13,7 +13,8 @@ export function compareVersions(a, b) {
 }
 
 export function parseLatestRelease(json) {
-  const asset = json?.assets?.find((a) => a.name === 'Lister.apk');
+  // Desde 1.2.2 la app se llama Stash; las versiones viejas siguen buscando Lister.apk (se publican los dos).
+  const asset = json?.assets?.find((a) => a.name === 'Stash.apk') ?? json?.assets?.find((a) => a.name === 'Lister.apk');
   if (!json?.tag_name || !asset?.browser_download_url) return null;
   return { version: /\d+(?:\.\d+)+/.exec(json.tag_name)?.[0] ?? json.tag_name.replace(/^v/i, ''), url: asset.browser_download_url };
 }

@@ -1,18 +1,10 @@
 {
   "appId": "com.applisters.catalogo",
-  "appName": "Lister",
+  "appName": "Stash",
   "webDir": "www",
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
-    },
-    "BackgroundRunner": {
-      "label": "com.applisters.catalogo.check",
-      "src": "runners/background.js",
-      "event": "checkIn",
-      "repeat": true,
-      "interval": 30,
-      "autoStart": true
     }
   }
 }

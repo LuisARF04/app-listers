@@ -55,8 +55,9 @@ export function siteIcons(site) {
 export function searchTitles(title) {
   const t = String(title ?? '').trim();
   if (/\b(fansub|apotoxin|aptx)\b/i.test(t)) return [];
-  const m = /^(.*?\S)\s+(?:Movie|Pel[ií]cula|Film)\s+\d{1,3}\s*(?:[:\-–_]\s*)?(\S.*)$/i.exec(t);
-  if (m) return [`${m[1]}: ${m[2]}`];
+  const m = /^(.*?\S)\s+(?:Movie|Pel[ií]cula|Film)\s+(\d{1,3})\s*(?:[:\-–_]\s*)?(\S.*)$/i.exec(t);
+  // También «Franquicia Movie 26»: si el subtítulo está en español, la base de datos lo conoce en inglés.
+  if (m) return [`${m[1]}: ${m[3]}`, `${m[1]} Movie ${Number(m[2])}`];
   const s = /^(.*?[A-Za-zÀ-ÿ])\s+(\d{1,2})\s+([A-Za-zÀ-ÿ].*)$/.exec(t);
   if (s && !/^(de|of|y|and|del|la|el)\b/i.test(s[3])) return [`${s[1]}: ${s[3].replace(/^[-:]\s*/, '')}`, `${s[1]} ${s[2]}`];
   return [];
@@ -382,8 +383,13 @@ export function yearMatches(item, c) {
   const laterSeason = item.kind === 'series' && nums.length > 0 && Math.min(...nums) > 1;
   return laterSeason ? c.year <= item.year + 1 : Math.abs(c.year - item.year) <= 1;
 }
+// «Movie 26»: solo vale la película con ese mismo número (no la 2 ni la 16).
+const movieNoOk = (item, c) => {
+  const n = /\bMovie (\d+)$/.exec(item.matchTitle ?? '')?.[1];
+  return !n || [c.title, ...(c.alt ?? [])].some((t) => new RegExp(`\\b(?:movie|pel[ií]cula|film)\\s*0*${n}\\b`, 'i').test(t ?? ''));
+};
 function pick(list, item) {
-  const ok = list.filter((c) => titleMatches(item, c) && yearMatches(item, c));
+  const ok = list.filter((c) => titleMatches(item, c) && yearMatches(item, c) && movieNoOk(item, c));
   if (!ok.length) return null;
   return (item.year && ok.find((c) => c.year === item.year)) || ok[0];
 }

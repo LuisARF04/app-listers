@@ -319,3 +319,18 @@ export async function monthlyPlatformOriginals(fetcher, platforms, now = Date.no
     return { ...x, title: es ?? x.title, alt: es ? [x.title] : [], imdb: w.imdb ?? null, key: w.imdb ? `imdb:${w.imdb}` : x.key };
   }).sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 }
+
+// Juegos de Switch (la original) que salen este mes, según el eShop de Nintendo Europa.
+export async function monthlySwitchGames(fetcher, now = Date.now(), offset = 0) {
+  const { start, next } = monthRange(now, offset);
+  const fq = `type:GAME AND playable_on_txt:"HAC" AND dates_released_dts:[${start}T00:00:00Z TO ${next}T00:00:00Z}`;
+  const j = await req(fetcher, `https://searching.nintendo-europe.com/es/select?q=*&fq=${encodeURIComponent(fq)}&sort=${encodeURIComponent('dates_released_dts asc')}&rows=200&wt=json`);
+  const seen = new Set();
+  return (j?.response?.docs ?? []).flatMap((d) => {
+    const date = String(d.dates_released_dts?.[0] ?? '').slice(0, 10);
+    const id = d.fs_id ?? d.title;
+    if (!d.title || !date || date < start || date >= next || !(d.playable_on_txt ?? []).includes('HAC') || seen.has(id)) return [];
+    seen.add(id);
+    return [{ key: `eshop:${id}`, kind: 'game', title: d.title, date, year: Number(date.slice(0, 4)), poster: d.image_url_sq_s ?? d.image_url ?? null, imdb: null, platform: null }];
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+}

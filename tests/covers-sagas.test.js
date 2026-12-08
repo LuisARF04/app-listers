@@ -7,8 +7,8 @@ const fake = (handler) => { const f = async (url, o) => { f.calls.push(url); ret
 const movie = (title, year, path, alt) => ({ id: 'x', kind: 'movie', collection: 'peliculas', title, year, path, altTitle: alt });
 
 test('searchTitles: sin «Movie 01», sin fansub y secuela con subtítulo', () => {
-  assert.deepEqual(searchTitles('Detective Conan Movie 01: The Time-Bombed Skyscraper'), ['Detective Conan: The Time-Bombed Skyscraper']);
-  assert.deepEqual(searchTitles('Detective Conan Movie 28 - El recuerdo del hombre de un solo ojo'), ['Detective Conan: El recuerdo del hombre de un solo ojo']);
+  assert.deepEqual(searchTitles('Detective Conan Movie 01: The Time-Bombed Skyscraper'), ['Detective Conan: The Time-Bombed Skyscraper', 'Detective Conan Movie 1']);
+  assert.deepEqual(searchTitles('Detective Conan Movie 28 - El recuerdo del hombre de un solo ojo'), ['Detective Conan: El recuerdo del hombre de un solo ojo', 'Detective Conan Movie 28']);
   assert.deepEqual(searchTitles('Misión Imposible 4 Protocolo Fantasma'), ['Misión Imposible: Protocolo Fantasma', 'Misión Imposible 4']);
   assert.deepEqual(searchTitles('Misión Imposible 2'), []);
   assert.deepEqual(searchTitles('Película 8 Apotoxin Fansub'), []);
@@ -52,4 +52,26 @@ test('películas anime (Detective Conan): AniList conoce «Movie 01» con su añ
     : res({})));
   const r = await findCoverUrl(movie('Detective Conan Movie 01: The Time-Bombed Skyscraper', 1997, ['Sagas', 'Detective Conan']), f);
   assert.equal(r?.url, 'https://s4.anilist.co/conan1.jpg');
+});
+
+test('Conan 26: con subtítulo en español, se busca por número y solo vale esa misma película', async () => {
+  _resetLocalCache();
+  const f = fake((u, o) => {
+    if (u !== 'https://graphql.anilist.co') return res({});
+    const s = JSON.parse(o.body).variables.s;
+    if (s !== 'Detective Conan Movie 26') return res({ data: { Page: { media: [] } } });
+    return res({ data: { Page: { media: [
+      { id: 2, title: { english: 'Detective Conan Movie 02: The Fourteenth Target' }, startDate: { year: 2023 }, coverImage: { large: 'https://s4.anilist.co/c2.jpg' } },
+      { id: 26, title: { english: 'Detective Conan Movie 26: Black Iron Submarine' }, startDate: { year: 2023 }, coverImage: { large: 'https://s4.anilist.co/c26.jpg' } }] } } });
+  });
+  const r = await findCoverUrl(movie('Detective Conan Movie 26: El Submarino de Hierro Negro', 2023, ['Sagas', 'Detective Conan']), f);
+  assert.equal(r?.url, 'https://s4.anilist.co/c26.jpg');
+});
+
+test('Programas: un archivo suelto en la carpeta Programas cuenta como programa (busca icono)', async () => {
+  const { buildCatalogFromTexts } = await import('../www/js/catalog.js');
+  const lst = 'File name    Size\n-----    -----\npsiphon3.zip    10,210,569\n';
+  const cat = buildCatalogFromTexts([lst], 'programas');
+  const it = (cat.items ?? cat).find((i) => /psiphon/i.test(i.title));
+  assert.equal(it?.kind, 'program');
 });

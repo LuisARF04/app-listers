@@ -68,7 +68,7 @@ try:
                 page.click("#tab-star")
                 page.wait_for_selector("#est-list")
                 page.wait_for_selector("#est-list:not(:has-text('Buscando estrenos'))", timeout=20000)
-                check(page.locator("[data-etab]").count() == 4, "estrenos con sus 4 pestañas")
+                check(page.locator("[data-etab]").count() == 5, "estrenos con sus 5 pestañas")
                 page.goto(f"http://localhost:{PORT}/index.html#/ajustes")
                 page.wait_for_selector("[data-plat='apple']")
                 check(page.locator("[data-plat].on").count() == 4, "cuatro plataformas por defecto")

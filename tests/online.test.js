@@ -71,3 +71,12 @@ test('markOwned: lo que estaba por descargar y ya aparece en un listado', () => 
   assert.deepEqual(owned.map((o) => [o.wanted.id, o.item.id]), [['w1', 'a'], ['w2', 'b']]);
   assert.deepEqual(remaining.map((w) => w.id), ['w3'], 'otro año: no es el mismo');
 });
+
+import { switchLocalSearch } from '../www/js/online.js';
+test('switchLocalSearch: busca juegos de Switch en el catálogo incluido, sin internet', async () => {
+  const data = { '0100A': ['Mario Kart 8 Deluxe', 'h1', 2017], '0100B': ['Super Mario Odyssey', 'h2', 2017], '0100C': ['Zelda', 'h3', 2017] };
+  const f = async () => ({ ok: true, status: 200, json: async () => data });
+  const r = await switchLocalSearch('mario', f);
+  assert.deepEqual(r.map((x) => [x.title, x.type, x.poster]), [
+    ['Mario Kart 8 Deluxe', 'game', 'https://img-eshop.cdn.nintendo.net/i/h1.jpg'], ['Super Mario Odyssey', 'game', 'https://img-eshop.cdn.nintendo.net/i/h2.jpg']]);
+});

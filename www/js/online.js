@@ -35,9 +35,26 @@ async function anilistSearch(query, fetcher) {
 }
 
 async function eshopSearch(query, fetcher) {
-  const j = await req(fetcher, `https://searching.nintendo-europe.com/es/select?q=${q(query)}&fq=type%3AGAME&rows=6&wt=json`);
+  const j = await req(fetcher, `https://searching.nintendo-europe.com/es/select?q=${q(query)}&fq=${q('type:GAME AND playable_on_txt:"HAC"')}&rows=12&wt=json`);
   return (j?.response?.docs ?? []).map((d) => ({
     key: `eshop:${d.fs_id ?? d.title}`, title: d.title, alt: [], year: yearIn(d.dates_released_dts?.[0]), type: 'game', poster: d.image_url_sq_s ?? d.image_url ?? null, source: 'eShop',
+  }));
+}
+
+// Juegos de Switch del catálogo que trae la app (nombre, portada y año): funciona aunque el eShop no responda.
+const switchIndexes = new WeakMap();
+const normName = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[™®©]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+export async function switchLocalSearch(query, fetcher, limit = 8) {
+  if (!switchIndexes.has(fetcher)) {
+    switchIndexes.set(fetcher, fetcher('data/switch-icons.json').then((r) => r.json()).then((d) => Object.values(d ?? {}).map(([name, hash, year]) => [normName(name), name, hash, year]))
+      .catch(() => { switchIndexes.delete(fetcher); return []; }));
+  }
+  const switchIndex = switchIndexes.get(fetcher);
+  const words = normName(query).split(' ').filter(Boolean);
+  if (!words.length) return [];
+  const list = (await switchIndex).filter(([n]) => words.every((w) => n.includes(w)) && !/switch 2 edition/.test(n));
+  return list.sort((a, b) => a[0].length - b[0].length).slice(0, limit).map(([, name, hash, year]) => ({
+    key: `switch:${normName(name)}`, title: name.replace(/[™®©]/g, ''), alt: [], year: year ?? null, type: 'game', poster: `https://img-eshop.cdn.nintendo.net/i/${hash}.jpg`, source: 'Switch',
   }));
 }
 
@@ -47,7 +64,7 @@ export async function searchOnline(query, type = 'all', fetcher) {
   if (want('movie') || want('series') || want('game')) jobs.push(imdbSearch(query, fetcher));
   if (want('movie') || want('series')) jobs.push(spanishSearch(query, fetcher));
   if (want('anime')) jobs.push(anilistSearch(query, fetcher));
-  if (want('game')) jobs.push(eshopSearch(query, fetcher));
+  if (want('game')) jobs.push(eshopSearch(query, fetcher), switchLocalSearch(query, fetcher));
   const lists = await Promise.all(jobs.map((p) => p.catch(() => [])));
   const out = new Map();
   for (const r of lists.flat()) {

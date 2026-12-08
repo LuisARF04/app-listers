@@ -81,7 +81,7 @@ export function moveSheet(it, paths) {
 export function confirmSheet(it) {
   return `<div class="sheet" id="action-sheet" role="alertdialog" aria-label="Confirmar eliminación"><div>
     <strong>¿Eliminar «${esc(it.title)}»?</strong>
-    <p class="lede">Se quita de Lister; tus archivos no se tocan. Puedes recuperarlo en Ajustes › Catálogo.</p>
+    <p class="lede">Se quita de Stash; tus archivos no se tocan. Puedes recuperarlo en Ajustes › Catálogo.</p>
     <button class="btn danger" data-ok="1">Eliminar</button>
     <button class="btn ghost" data-ok="">Cancelar</button></div></div>`;
 }
@@ -112,12 +112,12 @@ export function homeView(collections, o = {}) {
       n.added.length ? `${plural(n.added.length, 'título nuevo', 'títulos nuevos')}: ${n.added.slice(0, 4).map((x) => esc(x.title)).join(', ')}${n.added.length > 4 ? '…' : ''}` : '',
       n.grown.length ? `nuevos episodios en ${n.grown.slice(0, 4).map((x) => `${esc(x.title)} (+${x.episodes})`).join(', ')}${n.grown.length > 4 ? '…' : ''}` : '',
     ].filter(Boolean).join(' · ')}</small></div>`).join('')}</div>` : '';
-  return `<header class="hometitle"><h1>Lister</h1><p>${fmtN(titles)} títulos · ${fmtBytes(bytes)}</p></header>
+  return `<header class="hometitle"><h1>Stash</h1><p>${fmtN(titles)} títulos · ${fmtBytes(bytes)}</p></header>
     <main class="${o.intro ? 'intro' : ''}">
     <div class="search gsearch">${icon('search')}<input id="gq" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar en tu catálogo" aria-label="Buscar en todas las colecciones" value="${esc(o.query ?? '')}"></div>
     <div id="home-results" hidden></div>
     <div id="home-body">
-    ${o.update ? `<div class="news upd"><div class="nhead"><b>Lister ${esc(o.update.version)} disponible</b><a class="btn" href="#/ajustes" id="update-go">Actualizar</a></div></div>` : ''}
+    ${o.update ? `<div class="news upd"><div class="nhead"><b>Stash ${esc(o.update.version)} disponible</b><a class="btn" href="#/ajustes" id="update-go">Actualizar</a></div></div>` : ''}
     ${newsHtml}
     ${o.episodesHtml ?? ''}
     <div id="home-estrenos">${o.estrenosHtml ?? ''}</div>
@@ -396,17 +396,14 @@ export function settingsView(o) {
       <div class="row col"><div>Tema<small>Automático sigue el modo del teléfono</small></div>
         <div class="seg" role="radiogroup" aria-label="Tema">${[['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([v, l]) =>
           `<button role="radio" aria-checked="${theme === v}" class="${theme === v ? 'on' : ''}" data-theme-opt="${v}">${l}</button>`).join('')}</div></div>
+      <div class="row"><div>Liquid Glass<small>Barras y bloques de cristal, fondo negro o blanco. Gasta algo más de batería</small></div>
+        <button class="switch${o.glass ? ' on' : ''}" role="switch" aria-checked="${!!o.glass}" id="glass-toggle" aria-label="Liquid Glass"></button></div>
     </div>
     <h2 class="sec">Catálogo</h2>
     <div class="group">
       <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
       <a class="row rowlink" href="#/ajustes/listados" id="lists-link"><div>Listados cargados<small>${loadedSummary(collections)}</small></div>${icon('chev')}</a>
       ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
-    </div>
-    <h2 class="sec">Notificaciones</h2>
-    <div class="group">
-      <div class="row col"><div>Estado<small id="notif-state">Comprobando…</small><small id="notif-last"></small></div>
-        <div class="btnrow"><button class="btn ghost" id="notif-allow">Activar</button><button class="btn ghost" id="notif-test">Probar</button><button class="btn ghost" id="notif-run">Revisar ahora</button></div></div>
     </div>
     <h2 class="sec">Estrenos del mes</h2>
     <div class="group"><div class="row col"><div>Plataformas<small>Elige de cuáles quieres ver sus estrenos.</small></div>
@@ -424,7 +421,7 @@ export function settingsView(o) {
     <div class="group">
       <div class="row"><div>Guardar copia<small>Vistos, favoritos, tema y carátulas que elegiste tú</small></div>
         <button class="btn ghost" id="backup-export">Exportar</button></div>
-      <div class="row"><div>Restaurar copia<small>Abre un archivo de copia de Lister</small></div>
+      <div class="row"><div>Restaurar copia<small>Abre un archivo de copia de Stash (o de Lister)</small></div>
         <label class="btn ghost" for="backup-file">Importar</label><input id="backup-file" type="file" accept=".json,application/json" hidden></div>
     </div>
     <h2 class="sec">Aplicación</h2>
@@ -502,12 +499,12 @@ export function estrenosRowHtml(list, label) {
 // Barra de abajo: las cinco secciones principales.
 export const TABS = [['#/', 'Inicio', 'home'], ['#/buscar', 'Buscar', 'search'], ['#/estrenos', 'Estrenos', 'star'], ['#/por-descargar', 'Por descargar', 'clock'], ['#/ajustes', 'Ajustes', 'gear']];
 export function tabbarHtml(active, wantedCount = 0) {
-  return `<div class="pill"><span class="pill-ind" id="pill-ind"></span>${TABS.map(([href, label, ic]) => `<a href="${href}" class="tbi${href === active ? ' on' : ''}" id="tab-${ic}"${href === active ? ' aria-current="page"' : ''} aria-label="${label}">
+  return `<div class="dockpill"><span class="pill-ind" id="pill-ind"></span>${TABS.map(([href, label, ic]) => `<a href="${href}" class="tbi${href === active ? ' on' : ''}" id="tab-${ic}"${href === active ? ' aria-current="page"' : ''} aria-label="${label}">
     <span class="tico">${icon(ic)}${ic === 'clock' && wantedCount ? `<i class="tdot">${wantedCount > 99 ? '99+' : wantedCount}</i>` : ''}</span><span class="tlbl">${label}</span></a>`).join('')}</div>`;
 }
 
 // Estrenos del mes: pestañas y lista con «Añadir» a Por descargar.
-export const ESTRENO_TABS = [['todo', 'Todo'], ['series', 'Series'], ['peliculas', 'Películas'], ['cines', 'Cines']];
+export const ESTRENO_TABS = [['todo', 'Todo'], ['series', 'Series'], ['peliculas', 'Películas'], ['cines', 'Cines'], ['juegos', 'Juegos']];
 export function estrenosView(st, label, platformNames) {
   const [mes, , anio] = label.split(' ');
   return `${bar({ title: 'Estrenos', back: '#/' })}<main>
@@ -520,7 +517,7 @@ export function estrenosView(st, label, platformNames) {
     <div class="filters">${ESTRENO_TABS.map(([v, l]) => `<button class="chip${st.tab === v ? ' on' : ''}" data-etab="${v}">${l}</button>`).join('')}</div>
     <div id="est-list"><p class="empty">Buscando estrenos…</p></div></main>`;
 }
-const estPoster = (x, g) => `<div class="poster" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>`;
+const estPoster = (x, g) => `<div class="poster${x.kind === 'game' ? ' sq' : ''}" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>`;
 const estTag = (x) => (x.kind === 'series' ? (x.newShow ? 'Serie nueva' : `Temporada ${x.season}`) : null);
 export function estrenosListHtml(sections, state, fmt, today) {
   const body = sections.filter(([, l]) => l.length).map(([name, list]) => `<h2 class="sec">${esc(name)} <span class="count">${list.length}</span></h2>

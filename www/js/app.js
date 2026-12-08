@@ -14,7 +14,7 @@ import { checkForUpdate } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
 import { refFromCover, fetchDetails } from './details.js';
 import { listsView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, estrenoSheet, tabbarHtml, TABS } from './ui.js';
-import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, monthlyCinemaDvd, cinemaBigOnly, mergeCinema, monthlyPlatformOriginals, platformName } from './estrenos.js';
+import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, monthlyCinemaDvd, cinemaBigOnly, mergeCinema, monthlyPlatformOriginals, monthlySwitchGames, platformName } from './estrenos.js';
 import { imdbPoster } from './covers.js';
 
 const app = document.getElementById('app');
@@ -99,6 +99,8 @@ function updateTabbar() {
   const ind = tabbar.querySelector('.pill-ind'), act = tabbar.querySelector('.tbi.on');
   if (!ind) return;
   if (!act) { ind.style.opacity = '0'; return; }
+  if (ind.dataset.at && ind.dataset.at !== active) { ind.classList.remove('squish'); void ind.offsetWidth; ind.classList.add('squish'); }
+  ind.dataset.at = active;
   ind.style.opacity = '1';
   ind.style.width = `${act.offsetWidth}px`;
   ind.style.transform = `translateX(${act.offsetLeft}px)`;
@@ -259,10 +261,10 @@ async function refreshEpisodes() {
 // Estrenos: mes actual (0) y siguiente (1). Se descargan por partes y cada pestaña se pinta según llega lo suyo.
 const estrenosLoading = {};
 const estrenosPending = {};
-const TAB_SOURCES = { todo: ['series', 'wd', 'orig', 'digital', 'cine', 'wiki'], series: ['series'], peliculas: ['wd', 'orig', 'digital'], cines: ['cine', 'wiki'] };
+const TAB_SOURCES = { todo: ['series', 'wd', 'orig', 'digital', 'cine', 'wiki', 'switch'], series: ['series'], peliculas: ['wd', 'orig', 'digital'], cines: ['cine', 'wiki'], juegos: ['switch'] };
 const tabLoading = (off, tab) => !!estrenosLoading[off] && TAB_SOURCES[tab].some((k) => estrenosPending[off]?.[k]);
 let estrenosPaint = () => {};
-const EST_V = 3;
+const EST_V = 4;
 const estrenosOf = (off) => {
   const e = ctx.estrenosMonths?.[monthRange(Date.now(), off).key];
   return e?.v === EST_V ? e : null;
@@ -275,11 +277,11 @@ function loadEstrenos({ force = false, off = 0 } = {}) {
   const e = estrenosOf(off);
   if (!force && e && e.pk === pk && Date.now() - e.checkedAt < (e.complete ? HALF_DAY : 10 * 60 * 1000)) return Promise.resolve(e);
   if (estrenosLoading[off]) return estrenosLoading[off];
-  const next = { v: EST_V, month: key, pk, checkedAt: Date.now(), dayCache: e?.dayCache ?? {}, series: [], originals: [], platform: [], digital: [], cinema: [], complete: false };
-  if (e && e.pk === pk) Object.assign(next, { series: e.series, originals: e.originals, platform: e.platform, digital: e.digital, cinema: e.cinema });
+  const next = { v: EST_V, month: key, pk, checkedAt: Date.now(), dayCache: e?.dayCache ?? {}, series: [], originals: [], platform: [], digital: [], cinema: [], games: [], complete: false };
+  if (e && e.pk === pk) Object.assign(next, { series: e.series, originals: e.originals, platform: e.platform, digital: e.digital, cinema: e.cinema, games: e.games ?? [] });
   ctx.estrenosMonths = Object.fromEntries([...Object.entries(ctx.estrenosMonths ?? {}).filter(([k]) => k >= monthRange().key), [key, next]]);
   const save = () => store.setMeta('estrenosMonths', ctx.estrenosMonths);
-  const pending = (estrenosPending[off] = { series: true, wd: true, orig: true, digital: true, cine: true, wiki: true });
+  const pending = (estrenosPending[off] = { series: true, wd: true, orig: true, digital: true, cine: true, wiki: true, switch: true });
   const cinemaNow = () => cinemaBigOnly(next.cinemaDvd ?? [], next.cinemaWiki ?? [], [...(next.platform ?? []), ...(next.originals ?? [])]);
   const done = (k) => (p) => p.finally(() => { pending[k] = false; estrenosPaint(); });
   const now = Date.now();
@@ -290,8 +292,9 @@ function loadEstrenos({ force = false, off = 0 } = {}) {
     done('digital')(monthlyDigital(fetcher, now, off).then((r) => { next.digital = r; })),
     done('cine')(monthlyCinemaDvd(fetcher, now, off).then((r) => { next.cinemaDvd = r; next.cinema = cinemaNow(); })),
     done('wiki')(monthlyCinemaWiki(fetcher, now, { offset: off }).then((r) => { next.cinemaWiki = r; next.cinema = cinemaNow(); })),
+    done('switch')(monthlySwitchGames(fetcher, now, off).then((r) => { next.games = r; })),
   ];
-  const SOURCES = ['Series (TVMaze)', 'Películas de plataformas (Wikidata)', 'Películas originales (Wikipedia)', 'Digital (DVDsReleaseDates)', 'Cines (DVDsReleaseDates)', 'Cines (Wikipedia)'];
+  const SOURCES = ['Series (TVMaze)', 'Películas de plataformas (Wikidata)', 'Películas originales (Wikipedia)', 'Digital (DVDsReleaseDates)', 'Cines (DVDsReleaseDates)', 'Cines (Wikipedia)', 'Juegos de Switch (eShop)'];
   estrenosLoading[off] = Promise.allSettled(parts).then(async (rs) => {
     next.complete = rs.every((r) => r.status === 'fulfilled');
     next.errors = rs.map((r, i) => (r.status === 'rejected' ? `${SOURCES[i]}: ${r.reason?.message ?? 'no respondió'}` : null)).filter(Boolean);
@@ -319,7 +322,7 @@ async function openEstrenoSheet(x, onDone) {
   addBtn.onclick = () => { close(); openAddSheet(estrenoToResult(x), onDone); };
   const syn = sheet.querySelector('#est-syn');
   try {
-    const item = { id: `est:${x.key}`, kind: x.kind === 'series' ? 'series' : 'movie', title: x.alt?.[0] ?? x.title, altTitle: x.alt?.[0] ? x.title : null, year: x.year, collection: x.anime ? 'animes' : x.kind === 'series' ? 'series' : 'peliculas' };
+    const item = { id: `est:${x.key}`, kind: x.kind === 'series' ? 'series' : x.kind === 'game' ? 'game' : 'movie', title: x.alt?.[0] ?? x.title, altTitle: x.alt?.[0] ? x.title : null, year: x.year, collection: x.anime ? 'animes' : x.kind === 'series' ? 'series' : x.kind === 'game' ? 'juegos' : 'peliculas' };
     const d = await fetchDetails(item, x.tvmaze ? { source: 'tvmaze', id: x.tvmaze } : null, fetcher);
     if (!document.body.contains(sheet)) return;
     syn.textContent = d?.synopsis ?? 'Aún no hay sinopsis.';
@@ -327,7 +330,7 @@ async function openEstrenoSheet(x, onDone) {
   } catch { syn.textContent = 'No se pudo cargar la sinopsis.'; }
 }
 
-const estrenoToResult = (x) => ({ key: x.key, title: x.title, alt: [], year: x.year, type: x.kind === 'series' ? (x.anime ? 'anime' : 'series') : 'movie', imdb: x.imdb ?? null, poster: x.poster ?? null });
+const estrenoToResult = (x) => ({ key: x.key, title: x.title, alt: x.alt ?? [], year: x.year, type: x.kind === 'series' ? (x.anime ? 'anime' : 'series') : x.kind === 'game' ? 'game' : 'movie', imdb: x.imdb ?? null, poster: x.poster ?? null });
 function resultStates(results) {
   const real = allItems().filter((i) => !i.wanted);
   const wantedIds = new Set((ctx.wanted ?? []).map((w) => w.id));
@@ -337,15 +340,14 @@ function resultStates(results) {
   }));
 }
 
-// Avisos con la app cerrada (Background Runner): se le pasa lo que tiene que vigilar.
-const RUNNER = 'com.applisters.catalogo.check';
-const runnerPlugin = () => window.Capacitor?.Plugins?.BackgroundRunner ?? null;
+// Avisos con la app cerrada: código nativo propio (tareas periódicas de Android). Se le pasa lo que tiene que vigilar.
+const nativePlugin = () => window.Capacitor?.Plugins?.StashNative ?? null;
 let syncTimer = null;
 function syncBackground() {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async () => {
-    const BR = runnerPlugin();
-    if (!BR) return;
+    const N = nativePlugin();
+    if (!N) return;
     const byId = new Map(allItems().map((i) => [i.id, i]));
     const series = Object.entries(ctx.episodes)
       .filter(([id, e]) => e.running && e.tvmaze && byId.has(id))
@@ -354,52 +356,16 @@ function syncBackground() {
       const r = ctx.releases[w.id];
       return { id: w.id, title: w.title, alt: w.alt ?? [], digital: r?.digital ?? null, confirmed: !!r?.digitalConfirmed };
     });
-    try { await BR.dispatchEvent({ label: RUNNER, event: 'sync', details: { version: APP_VERSION, series, movies } }); } catch { /* sin runner */ }
+    try { await N.sync({ state: JSON.stringify({ version: APP_VERSION, series, movies }) }); } catch { /* sin código nativo (navegador) */ }
   }, 1500);
 }
-// Ajustes → Notificaciones: permiso, prueba y última revisión en segundo plano.
-const fmtWhen = (t) => new Date(t).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-async function setupNotifSettings() {
-  const st = document.getElementById('notif-state'), last = document.getElementById('notif-last');
-  const BR = runnerPlugin();
-  if (!st) return;
-  if (!BR) { st.textContent = 'Solo en el teléfono'; document.querySelectorAll('#notif-allow,#notif-test,#notif-run').forEach((b) => { b.disabled = true; }); return; }
-  const showPerm = async () => {
-    try {
-      const p = await BR.checkPermissions();
-      const v = p?.notifications;
-      st.textContent = v === 'granted' ? 'Permitidas' : v === 'denied' ? 'Bloqueadas: actívalas en Ajustes de Android → Apps → Lister → Notificaciones' : 'Sin permiso todavía: toca «Activar»';
-      document.getElementById('notif-allow').hidden = v === 'granted';
-    } catch { st.textContent = 'No se pudo comprobar el permiso'; }
-  };
-  const showLast = async (run) => {
-    try {
-      const r = run ?? await BR.dispatchEvent({ label: RUNNER, event: 'status', details: {} });
-      last.textContent = r?.at ? `Última revisión: ${fmtWhen(r.at)} · ${r.sent ? plural(r.sent, 'aviso', 'avisos') : 'sin novedades'}${r.error ? ` · ${r.error}` : ''}` : 'Aún no ha hecho ninguna revisión en segundo plano.';
-    } catch (e) { last.textContent = `No responde el servicio en segundo plano (${e?.message ?? 'error'})`; }
-  };
-  document.getElementById('notif-allow').onclick = async () => { try { await BR.requestPermissions({ apis: ['notifications'] }); } catch { /* */ } showPerm(); };
-  document.getElementById('notif-test').onclick = async () => {
-    try {
-      const r = await BR.dispatchEvent({ label: RUNNER, event: 'test', details: {} });
-      toast(r?.ok === false ? `No salió: ${r.error}` : 'Enviada: debería aparecer arriba');
-    } catch (e) { toast(`No salió: ${e?.message ?? 'error'}`); }
-  };
-  document.getElementById('notif-run').onclick = async (ev) => {
-    ev.target.disabled = true; last.textContent = 'Revisando…';
-    syncBackground(); await sleepMs(1800);
-    try { await showLast(await BR.dispatchEvent({ label: RUNNER, event: 'checkIn', details: {} })); } catch (e) { last.textContent = `Falló: ${e?.message ?? 'error'}`; }
-    ev.target.disabled = false;
-  };
-  showPerm(); showLast();
-}
-const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Permiso de notificaciones (Android 13+): se pide una sola vez.
 async function askNotifications() {
-  const BR = runnerPlugin();
-  if (!BR || (await store.getFlag('notif-asked'))) return;
-  await store.setFlag('notif-asked');
-  try { await BR.requestPermissions({ apis: ['notifications'] }); } catch { /* el usuario puede activarlas en Ajustes de Android */ }
+  const N = nativePlugin();
+  if (!N || (await store.getFlag('notif-asked-native'))) return;
+  await store.setFlag('notif-asked-native');
+  try { await N.requestPermissions({ permissions: ['notifications'] }); } catch { /* se pueden activar en Ajustes de Android */ }
 }
 
 const DEFAULT_COL = { movie: 'peliculas', series: 'series', anime: 'animes', game: 'juegos' };
@@ -525,7 +491,9 @@ const darkMq = window.matchMedia?.('(prefers-color-scheme: dark)');
 function applyTheme() {
   const t = resolveTheme(ctx.theme, darkMq ? darkMq.matches : true);
   document.documentElement.dataset.theme = t;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'dark' ? '#111214' : '#f4f4f6');
+  document.documentElement.dataset.glass = ctx.glass ? 'on' : 'off';
+  const bg = ctx.glass ? (t === 'dark' ? '#000000' : '#ffffff') : (t === 'dark' ? '#111214' : '#f4f4f6');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', bg);
 }
 
 const viewOpts = (extra = {}) => ({ watch: ctx.watch, progress: progressOf, ...extra });
@@ -539,6 +507,7 @@ async function saveWatch(id, w) {
 async function boot() {
   ctx.version = await currentVersion();
   ctx.theme = await store.getTheme();
+  ctx.glass = await store.getMeta('glass', false);
   applyTheme();
   darkMq?.addEventListener?.('change', applyTheme);
   ctx.watch = await store.getWatch();
@@ -598,6 +567,13 @@ async function boot() {
         if ((await store.getCover(it.id))?.source === 'none') await store.clearCover(it.id);
       }
       await store.setFlag('covers-v8');
+    }
+    // covers-v9: películas «Movie N» por número y programas sueltos en Programas.
+    if (!(await store.getFlag('covers-v9'))) {
+      for (const it of allItems().filter((i) => i.kind === 'program' || (i.kind === 'movie' && /\bMovie \d+/i.test(i.title)))) {
+        if ((await store.getCover(it.id))?.source === 'none') await store.clearCover(it.id);
+      }
+      await store.setFlag('covers-v9');
     }
     if (ctx.staleLists.length) {
       const names = ctx.staleLists.map((k) => COLLECTIONS.find((c) => c.key === k)?.name ?? k).join(', ');
@@ -843,13 +819,13 @@ function routeInner() {
     app.innerHTML = estrenosView(st, monthRange(Date.now(), st.off).label, ctx.platforms.map(platformName));
     const out = app.querySelector('#est-list');
     const today = new Date().toISOString().slice(0, 10);
-    const named = (l) => (l ?? []).map((x) => ({ ...x, platformName: x.platform ? platformName(x.platform) : x.digital ? 'Digital' : null }));
-    const lists = () => { const e = estrenosOf(st.off) ?? {}; return { series: named(e.series), peliculas: named(moviesOf(e)), cines: named(e.cinema) }; };
-    const all = () => { const l = lists(); return [...l.series, ...l.peliculas, ...l.cines]; };
+    const named = (l) => (l ?? []).map((x) => ({ ...x, platformName: x.platform ? platformName(x.platform) : x.digital ? 'Digital' : x.kind === 'game' ? 'Switch' : null }));
+    const lists = () => { const e = estrenosOf(st.off) ?? {}; return { series: named(e.series), peliculas: named(moviesOf(e)), cines: named(e.cinema), juegos: named(e.games) }; };
+    const all = () => { const l = lists(); return [...l.series, ...l.peliculas, ...l.cines, ...l.juegos]; };
     const paint = () => {
       if (!location.hash.startsWith('#/estrenos')) return;
       const l = lists();
-      const secs = st.tab === 'todo' ? [['Series y temporadas nuevas', l.series], ['Películas', l.peliculas], ['Cines', l.cines]]
+      const secs = st.tab === 'todo' ? [['Series y temporadas nuevas', l.series], ['Películas', l.peliculas], ['Cines', l.cines], ['Juegos de Switch', l.juegos]]
         : [[ESTRENO_TABS.find(([v]) => v === st.tab)[1], l[st.tab]]];
       const flat = secs.flatMap(([, x]) => x);
       const loadingTab = tabLoading(st.off, st.tab);
@@ -931,7 +907,14 @@ function routeInner() {
     app.querySelector('#backup-export').onclick = exportBackup;
     app.querySelector('#backup-file').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importBackup(f); };
     app.querySelector('#update-check').onclick = runUpdateCheck;
-    setupNotifSettings();
+    app.querySelector('#glass-toggle')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      ctx.glass = !ctx.glass;
+      b.classList.toggle('on', ctx.glass);
+      b.setAttribute('aria-checked', String(ctx.glass));
+      applyTheme();
+      await store.setMeta('glass', ctx.glass);
+    });
     if (ctx.update?.available) runUpdateCheck();
     app.querySelector('#sources-test').onclick = runSourcesTest;
   } else {
@@ -1008,14 +991,10 @@ const textToBlob = async (t) => (await fetch(t)).blob();
 
 async function exportBackup() {
   const text = JSON.stringify(await store.exportBackup(blobToText));
-  const name = `lister-copia-${new Date().toISOString().slice(0, 10)}.json`;
-  const P = window.Capacitor?.Plugins;
+  const name = `stash-copia-${new Date().toISOString().slice(0, 10)}.json`;
+  const N = nativePlugin();
   try {
-    if (P?.Filesystem && P?.Share) {
-      const { uri } = await P.Filesystem.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
-      await P.Share.share({ title: 'Copia de Lister', files: [uri] });
-      return;
-    }
+    if (N) { await N.shareText({ name, text, title: 'Copia de Stash' }); return; }
   } catch (e) { if (!/cancel/i.test(e?.message ?? '')) toast('No se pudo compartir la copia'); return; }
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name });
   document.body.append(a); a.click(); a.remove();
@@ -1025,7 +1004,7 @@ async function exportBackup() {
 async function importBackup(file) {
   try {
     await store.importBackup(JSON.parse(await file.text()), textToBlob);
-  } catch { toast('Ese archivo no es una copia de Lister'); return; }
+  } catch { toast('Ese archivo no es una copia de Stash'); return; }
   ctx.theme = await store.getTheme(); applyTheme();
   ctx.watch = await store.getWatch(); ctx.favs = await store.getFavs();
   coverUrls.clear(); await preloadCovers();

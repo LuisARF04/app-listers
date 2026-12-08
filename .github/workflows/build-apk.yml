@@ -44,15 +44,15 @@ jobs:
           set -e
           PKG_DIR=android/app/src/main/java/com/applisters/catalogo
           test -d "$PKG_DIR"
-          cp native/ApkUpdaterPlugin.java native/UpdateFileProvider.java native/MainActivity.java "$PKG_DIR/"
+          cp native/ApkUpdaterPlugin.java native/UpdateFileProvider.java native/MainActivity.java native/StashNativePlugin.java native/CheckWorker.java "$PKG_DIR/"
           mkdir -p android/app/src/main/res/xml
           cp native/update_paths.xml android/app/src/main/res/xml/update_paths.xml
           python3 scripts/add_updater.py android/app/src/main/AndroidManifest.xml
-      - name: Background notifications (app closed)
+      - name: Native notifications (WorkManager, app closed)
         run: |
           set -e
-          python3 scripts/add_background.py android/app/build.gradle android/app/src/main/AndroidManifest.xml
-          grep -n "background-runner" android/app/build.gradle
+          python3 scripts/add_native.py android/app/build.gradle android/app/src/main/AndroidManifest.xml
+          grep -n "work-runtime" android/app/build.gradle
       - name: Set version
         run: |
           sed -i -E "s/versionCode [0-9]+/versionCode $VERSION_CODE/; s/versionName \"[^\"]*\"/versionName \"$VERSION\"/" android/app/build.gradle
@@ -71,14 +71,21 @@ jobs:
           $BT/apksigner sign --ks release/lister.keystore --ks-pass pass:'Lstr#Cuba2026x' \
             --ks-key-alias lister --key-pass pass:'Lstr#Cuba2026x' --out Lister.apk aligned.apk
           $BT/apksigner verify --print-certs Lister.apk
+          # Desde 1.2.2 la app se llama Stash: mismo paquete y misma firma, así que se instala encima.
+          # Se publica también como Lister.apk para que las versiones viejas encuentren la actualización.
+          cp Lister.apk Stash.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Lister
-          path: Lister.apk
+          name: Stash
+          path: |
+            Stash.apk
+            Lister.apk
       - name: Publish release (one per build, like Wallet, tag vVERSION-RUN)
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}-${{ github.run_number }}
-          name: Lister ${{ env.VERSION }}
-          files: Lister.apk
+          name: Stash ${{ env.VERSION }}
+          files: |
+            Stash.apk
+            Lister.apk

@@ -155,7 +155,8 @@ function toolItem(collection, file, group = null) {
   return {
     id: itemId(collection, title, null),
     collection,
-    kind: 'tool',
+    // En Programas, un instalador suelto es un programa (y busca su icono); en otras colecciones es una herramienta.
+    kind: collection === 'programas' ? 'program' : 'tool',
     title,
     year: null,
     years: null,
