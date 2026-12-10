@@ -44,9 +44,14 @@ jobs:
           set -e
           PKG_DIR=android/app/src/main/java/com/applisters/catalogo
           test -d "$PKG_DIR"
-          cp native/ApkUpdaterPlugin.java native/UpdateFileProvider.java native/MainActivity.java native/StashNativePlugin.java native/CheckWorker.java "$PKG_DIR/"
+          cp native/ApkUpdaterPlugin.java native/UpdateFileProvider.java native/MainActivity.java native/StashNativePlugin.java native/CheckWorker.java native/StashWidget.java "$PKG_DIR/"
           mkdir -p android/app/src/main/res/xml
           cp native/update_paths.xml android/app/src/main/res/xml/update_paths.xml
+          mkdir -p android/app/src/main/res/layout android/app/src/main/res/drawable android/app/src/main/res/values
+          cp native/res/layout/stash_widget.xml android/app/src/main/res/layout/
+          cp native/res/drawable/stash_widget_bg.xml android/app/src/main/res/drawable/
+          cp native/res/xml/stash_widget_info.xml android/app/src/main/res/xml/
+          cp native/res/values-stash.xml android/app/src/main/res/values/stash_strings.xml
           python3 scripts/add_updater.py android/app/src/main/AndroidManifest.xml
       - name: Native notifications (WorkManager, app closed)
         run: |

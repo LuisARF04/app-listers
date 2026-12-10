@@ -13,9 +13,11 @@ import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
 import { refFromCover, fetchDetails } from './details.js';
-import { listsView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, estrenoSheet, tabbarHtml, TABS } from './ui.js';
+import { statsView, followingView, listsView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, estrenoSheet, tabbarHtml, TABS } from './ui.js';
 import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, monthlyCinemaDvd, cinemaBigOnly, mergeCinema, monthlyPlatformOriginals, monthlySwitchGames, platformName } from './estrenos.js';
-import { imdbPoster } from './covers.js';
+import { imdbPoster, req } from './covers.js';
+import { toggleFollow, followStateForWorker, upcomingFollowed } from './following.js';
+import { collectionStats } from './stats.js';
 
 const app = document.getElementById('app');
 const store = createStore(idbAdapter());
@@ -311,7 +313,7 @@ function loadEstrenos({ force = false, off = 0 } = {}) {
 
 // Ficha de un estreno: póster, fecha, plataforma, sinopsis y «Añadir».
 async function openEstrenoSheet(x, onDone) {
-  document.body.insertAdjacentHTML('beforeend', estrenoSheet(x, fmtDate));
+  document.body.insertAdjacentHTML('beforeend', estrenoSheet(x, fmtDate, followedKeys().has(x.key)));
   const sheet = document.getElementById('est-sheet');
   const close = () => { sheet.remove(); openSheetClose = null; };
   openSheetClose = close;
@@ -320,6 +322,13 @@ async function openEstrenoSheet(x, onDone) {
   const addBtn = sheet.querySelector('#est-add');
   if (state) { addBtn.textContent = state === 'owned' ? 'Ya lo tienes' : 'En Por descargar'; addBtn.disabled = true; }
   addBtn.onclick = () => { close(); openAddSheet(estrenoToResult(x), onDone); };
+  sheet.querySelector('#est-follow').onclick = async (e) => {
+    const b = e.currentTarget;
+    const on = await toggleFollowing(estrenoToResult(x));
+    bumpHeart(b, on);
+    b.querySelector('span').textContent = on ? 'Siguiendo' : 'Seguir y avisarme';
+    onDone?.();
+  };
   const syn = sheet.querySelector('#est-syn');
   try {
     const item = { id: `est:${x.key}`, kind: x.kind === 'series' ? 'series' : x.kind === 'game' ? 'game' : 'movie', title: x.alt?.[0] ?? x.title, altTitle: x.alt?.[0] ? x.title : null, year: x.year, collection: x.anime ? 'animes' : x.kind === 'series' ? 'series' : x.kind === 'game' ? 'juegos' : 'peliculas' };
@@ -330,7 +339,29 @@ async function openEstrenoSheet(x, onDone) {
   } catch { syn.textContent = 'No se pudo cargar la sinopsis.'; }
 }
 
-const estrenoToResult = (x) => ({ key: x.key, title: x.title, alt: x.alt ?? [], year: x.year, type: x.kind === 'series' ? (x.anime ? 'anime' : 'series') : x.kind === 'game' ? 'game' : 'movie', imdb: x.imdb ?? null, poster: x.poster ?? null });
+const estrenoToResult = (x) => ({ key: x.key, title: x.title, alt: x.alt ?? [], year: x.year, type: x.kind === 'series' ? (x.anime ? 'anime' : 'series') : x.kind === 'game' ? 'game' : 'movie',
+  imdb: x.imdb ?? null, poster: x.poster ?? null, date: x.date ?? null, season: x.season ?? null, tvmaze: x.tvmaze ?? null, anime: !!x.anime });
+
+// ♡ Seguir / dejar de seguir. A una serie sin ID de TVMaze se le busca (para saber cuándo sale la temporada nueva).
+const followedKeys = () => new Set((ctx.following ?? []).map((f) => f.key));
+async function toggleFollowing(r) {
+  const was = followedKeys().has(r.key);
+  ctx.following = toggleFollow(ctx.following, r);
+  await store.setMeta('following', ctx.following);
+  toast(was ? `Ya no sigues «${r.title}»` : `Siguiendo «${r.title}»`);
+  syncBackground();
+  if (!was && (r.type === 'series' || r.type === 'anime') && !r.tvmaze) {
+    try {
+      const sh = await req(fetcher, `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(r.alt?.[0] ?? r.title)}&embed=seasons`);
+      const t = new Date().toISOString().slice(0, 10);
+      const known = Math.max(0, ...(sh?._embedded?.seasons ?? []).filter((x) => x.premiereDate && x.premiereDate <= t).map((x) => x.number));
+      const f = ctx.following.find((x) => x.key === r.key);
+      if (sh?.id && f) { f.tvmaze = sh.id; f.knownSeason = known; await store.setMeta('following', ctx.following); syncBackground(); }
+    } catch { /* sin conexión: se intenta al volver a seguirla */ }
+  }
+  return !was;
+}
+const bumpHeart = (btn, on) => { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); };
 function resultStates(results) {
   const real = allItems().filter((i) => !i.wanted);
   const wantedIds = new Set((ctx.wanted ?? []).map((w) => w.id));
@@ -356,7 +387,9 @@ function syncBackground() {
       const r = ctx.releases[w.id];
       return { id: w.id, title: w.title, alt: w.alt ?? [], digital: r?.digital ?? null, confirmed: !!r?.digitalConfirmed };
     });
-    try { await N.sync({ state: JSON.stringify({ version: APP_VERSION, series, movies }) }); } catch { /* sin código nativo (navegador) */ }
+    const following = followStateForWorker(ctx.following);
+    const upcoming = upcomingFollowed(ctx.following).slice(0, 8).map((f) => ({ title: f.title, date: f.date, kind: f.kind }));
+    try { await N.sync({ state: JSON.stringify({ version: APP_VERSION, series, movies, following, upcoming }) }); } catch { /* sin código nativo (navegador) */ }
   }, 1500);
 }
 
@@ -518,6 +551,7 @@ async function boot() {
   ctx.sagaGaps = await store.getMeta('sagaGaps', {});
   ctx.platforms = await store.getMeta('platforms', DEFAULT_PLATFORMS);
   ctx.estrenosMonths = await store.getMeta('estrenosMonths', {});
+  ctx.following = await store.getMeta('following', []);
   navigator.storage?.persist?.().catch(() => {});
   // Las carátulas de versiones anteriores pudieron guardarse corruptas: se vuelven a bajar una vez.
   // covers-v3: se aceptaban resultados de otro año o con otro nombre; se vuelven a buscar (las manuales se conservan).
@@ -786,7 +820,7 @@ function routeInner() {
         return [r.key, wantedIds.has(w.id) ? 'wanted' : markOwned([w], real).owned.length ? 'owned' : ''];
       }));
     };
-    const draw = () => { if (st.results) out.innerHTML = onlineResultsHtml(st.results, stateOf()); };
+    const draw = () => { if (st.results) out.innerHTML = onlineResultsHtml(st.results, stateOf(), followedKeys()); };
     const run = async () => {
       st.q = app.querySelector('#oq').value.trim();
       if (!st.q) return;
@@ -802,7 +836,13 @@ function routeInner() {
       app.querySelectorAll('[data-otype]').forEach((x) => x.classList.toggle('on', x === b));
       if (st.q) run();
     });
-    out.addEventListener('click', (e) => {
+    out.addEventListener('click', async (e) => {
+      const fav = e.target.closest('[data-fav]');
+      if (fav) {
+        const r = st.results.find((x) => x.key === fav.dataset.fav);
+        if (r) bumpHeart(fav, await toggleFollowing(r));
+        return;
+      }
       const b = e.target.closest('[data-res]');
       if (!b) return;
       const r = st.results[Number(b.dataset.res)];
@@ -813,6 +853,17 @@ function routeInner() {
     });
     draw();
     if (st.q && !st.results) run();
+  } else if (h === '#/estadisticas') {
+    app.innerHTML = statsView(collectionStats(allItems(), ctx.watch, COLLECTIONS.map((c) => [c.key, c.name])));
+  } else if (h === '#/siguiendo') {
+    const draw = () => {
+      app.innerHTML = followingView(upcomingFollowed(ctx.following).concat((ctx.following ?? []).filter((f) => f.date && f.date < new Date().toISOString().slice(0, 10))), fmtDate);
+      app.querySelectorAll('[data-follow]').forEach((b) => b.addEventListener('click', async () => {
+        const f = ctx.following.find((x) => x.key === b.dataset.follow);
+        if (f) { await toggleFollowing({ key: f.key, title: f.title }); draw(); }
+      }));
+    };
+    draw();
   } else if (h.startsWith('#/estrenos')) {
     const st = (ctx.estState ??= { tab: 'todo', off: 0 });
     if (!TAB_SOURCES[st.tab]) st.tab = 'todo';
@@ -832,7 +883,7 @@ function routeInner() {
       if (!flat.length && loadingTab) { out.innerHTML = '<p class="empty">Buscando estrenos…</p>'; return; }
       const e = estrenosOf(st.off);
       const y = scrollY;
-      out.innerHTML = estrenosListHtml(secs, resultStates(flat.map(estrenoToResult)), fmtDate, today)
+      out.innerHTML = estrenosListHtml(secs, resultStates(flat.map(estrenoToResult)), fmtDate, today, followedKeys())
         + (loadingTab ? '<p class="empty">Buscando más estrenos…</p>' : !estrenosLoading[st.off] && e?.errors?.length
           ? `<div class="srcerr"><b>No respondieron:</b>${e.errors.map((m) => `<small>${esc(m)}</small>`).join('')}<button class="btn ghost" id="est-retry">Reintentar</button></div>` : '');
       out.querySelector('#est-retry')?.addEventListener('click', () => { loadEstrenos({ force: true, off: st.off }).catch(() => {}); paint(); });
@@ -850,7 +901,13 @@ function routeInner() {
       st.off = Number(b.dataset.month);
       route();
     }));
-    out.addEventListener('click', (e) => {
+    out.addEventListener('click', async (e) => {
+      const fol = e.target.closest('[data-follow]');
+      if (fol) {
+        const x = all().find((i) => i.key === fol.dataset.follow);
+        if (x) bumpHeart(fol, await toggleFollowing(estrenoToResult(x)));
+        return;
+      }
       const add = e.target.closest('[data-est]');
       const row = e.target.closest('[data-estrow]');
       const x = all().find((i) => i.key === (add?.dataset.est ?? row?.dataset.estrow));
@@ -928,6 +985,7 @@ function routeInner() {
       intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
       continueHtml: shelfHtml('Seguir viendo', continueWatching(items, ctx.watch).slice(0, 12), viewOpts()),
       favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),
+      followingHtml: estrenosRowHtml(upcomingFollowed(ctx.following).slice(0, 14), 'Siguiendo', '#/siguiendo'),
       episodesHtml: episodesHomeHtml(byId), update: ctx.update?.available ? ctx.update : null,
     });
     ctx.introDone = true;

@@ -55,6 +55,7 @@ public class StashNativePlugin extends Plugin {
             .setConstraints(constraints)
             .build();
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK_PERIODIC, ExistingPeriodicWorkPolicy.KEEP, req);
+        StashWidget.updateAll(ctx);
         call.resolve();
     }
 

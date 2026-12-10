@@ -34,6 +34,8 @@ const ICONS = {
   gear: '<path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
   star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+  chart: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -121,9 +123,11 @@ export function homeView(collections, o = {}) {
     ${newsHtml}
     ${o.episodesHtml ?? ''}
     <div id="home-estrenos">${o.estrenosHtml ?? ''}</div>
+    ${o.followingHtml ?? ''}
     ${o.continueHtml ?? ''}${o.favsHtml ?? ''}
     <h2 class="sec">Colecciones</h2>
     <nav class="clist">${rows}</nav>
+    <a class="pendlink" href="#/estadisticas" id="stats-link">${icon('chart')}<span>Estadísticas<small>Calidad, audio, décadas y lo que has visto</small></span>${icon('chev')}</a>
     <a class="pendlink" href="#/pendientes" id="pending-link">${icon('clock')}<span>Pendientes<small>${o.pendingCount ? `${plural(o.pendingCount, 'título incompleto o en emisión', 'títulos incompletos o en emisión')}` : 'Todo está completo'}</small></span>${icon('chev')}</a>
     <p class="foot">${loadButton('btn ghost')}</p></div></main>`;
 }
@@ -473,26 +477,62 @@ export function searchView(st = {}) {
     <div id="oresults">${st.q ? '' : '<p class="empty">Busca cualquier título, aunque no lo tengas, para añadirlo a «Por descargar».</p>'}</div></main>`;
 }
 
-export function onlineResultsHtml(results, state = {}) {
+export function onlineResultsHtml(results, state = {}, followed = new Set()) {
   if (!results.length) return '<p class="empty">Nada encontrado. Prueba con el nombre en inglés o en español.</p>';
   return `<div class="grid">${results.map((r, i) => {
     const s = state[r.key];
-    return `<button class="card ores" data-res="${i}">
-      <span class="poster" style="--h:220">${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
-        ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : s === 'wanted' ? '<span class="badge want">por descargar</span>' : ''}</span>
-      <h3>${esc(r.title)}</h3><div class="sub">${[r.year, TYPE_LABELS[r.type]].filter(Boolean).join(' · ')}</div></button>`;
+    return `<div class="card ores" data-res="${i}" role="button" tabindex="0">
+      <span class="poster${r.type === 'game' ? ' sq' : ''}" style="--h:220">${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+        ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : s === 'wanted' ? '<span class="badge want">por descargar</span>' : ''}
+        ${s === 'owned' ? '' : heartBtn(r.key, followed.has(r.key), 'data-fav')}</span>
+      <h3>${esc(r.title)}</h3><div class="sub">${[r.year, TYPE_LABELS[r.type]].filter(Boolean).join(' · ')}</div></div>`;
   }).join('')}</div>`;
+}
+
+// Estadísticas: barras simples, cada bloque con su número.
+export function statsView(st) {
+  const bars = (rows, fmtV = fmtN) => {
+    const max = Math.max(1, ...rows.map(([, v]) => v));
+    return rows.map(([l, v]) => `<div class="srow"><span>${esc(l)}</span><div class="sbar"><i style="width:${Math.round((v / max) * 100)}%"></i></div><b>${fmtV(v)}</b></div>`).join('');
+  };
+  const pct = st.seen.of ? Math.round((st.seen.titles / st.seen.of) * 100) : 0;
+  return `${bar({ title: 'Estadísticas', back: '#/' })}<main class="statsv">
+    <div class="stotal"><div><b>${fmtN(st.total.titles)}</b><small>títulos</small></div><div><b>${fmtBytes(st.total.bytes)}</b><small>en total</small></div><div><b>${pct}%</b><small>visto</small></div></div>
+    <h2 class="sec">Por colección</h2><div class="group sgroup">${bars(st.byCollection.map((c) => [c.name, c.count]))}</div>
+    <h2 class="sec">Espacio por colección</h2><div class="group sgroup">${bars(st.byCollection.map((c) => [c.name, c.bytes]).sort((a, b) => b[1] - a[1]), fmtBytes)}</div>
+    <h2 class="sec">Calidad de películas y series</h2><div class="group sgroup">${bars(st.quality)}</div>
+    <h2 class="sec">Audio latino</h2><div class="group sgroup">${bars([['Con audio latino', st.latino], ['Sin audio latino', Math.max(0, st.seen.of - st.latino)]])}</div>
+    <h2 class="sec">Por década</h2><div class="group sgroup">${bars(st.decades)}</div>
+    <h2 class="sec">Lo visto</h2><div class="group sgroup">${bars([['Vistos', st.seen.titles], ['A medias', st.seen.inProgress], ['Sin ver', Math.max(0, st.seen.of - st.seen.titles - st.seen.inProgress)]])}</div>
+    <h2 class="sec">Lo que más ocupa</h2><div class="group">${st.biggest.map((i) => `<a class="row" href="#/i/${encodeURIComponent(i.id)}"><div>${esc(i.title)}<small>${esc(COLLECTIONS.find((c) => c.key === i.collection)?.name ?? '')}</small></div><b class="sval">${fmtBytes(i.bytes)}</b></a>`).join('')}</div>
+  </main>`;
+}
+
+// Siguiendo: lo que marcaste con ♡, con su fecha si ya se sabe.
+export function followingView(list, fmt) {
+  const rows = list.map((f) => {
+    const g = generatedCover(f.title, f.kind);
+    const meta = [f.date ? fmt(f.date) : 'Sin fecha todavía', f.kind === 'series' ? 'Serie' : f.kind === 'game' ? 'Juego' : 'Película'].join(' · ');
+    return `<div class="crow est">
+      <div class="poster${f.kind === 'game' ? ' sq' : ''}" style="--h:${g.hue}">${f.poster ? `<img src="${esc(f.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>
+      <div class="ctext"><b>${esc(f.title)}</b><small>${esc(meta)}</small></div>
+      ${heartBtn(f.key, true)}</div>`;
+  }).join('');
+  return `${bar({ title: 'Siguiendo', back: '#/' })}<main>
+    <p class="lede">Te aviso cuando se confirme la fecha de estreno de una película (en cines o en digital) y cuando salga la temporada nueva de una serie.</p>
+    ${rows || '<p class="empty">Todavía no sigues nada. Toca ♡ en un estreno o en el buscador.</p>'}</main>`;
 }
 
 // Inicio: fila de estrenos del mes con la fecha encima de cada carátula.
 const MES3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'];
-export function estrenosRowHtml(list, label) {
+export function estrenosRowHtml(list, label, href = '#/estrenos') {
   if (!list.length) return '';
-  return `<h2 class="sec seclink"><a href="#/estrenos">${esc(label)} ${icon('chev')}</a></h2><div class="shelf">${list.map((x) => {
+  return `<h2 class="sec seclink"><a href="${href}">${esc(label)} ${icon('chev')}</a></h2><div class="shelf">${list.map((x) => {
     const g = generatedCover(x.title, x.kind);
-    const [, m, d] = x.date.split('-').map(Number);
-    return `<a class="card" href="#/estrenos"><span class="poster" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span>
-      <span class="dbadge"><b>${d}</b>${MES3[m - 1]}</span></span><h3>${esc(x.title)}</h3></a>`;
+    const [, m, d] = String(x.date ?? '').split('-').map(Number);
+    const badge = x.date ? `<span class="dbadge"><b>${d}</b>${MES3[m - 1]}</span>` : '<span class="dbadge">pronto</span>';
+    return `<a class="card" href="${href}"><span class="poster${x.kind === 'game' ? ' sq' : ''}" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span>
+      ${badge}</span><h3>${esc(x.title)}</h3></a>`;
   }).join('')}</div>`;
 }
 
@@ -504,6 +544,9 @@ export function tabbarHtml(active, wantedCount = 0) {
 }
 
 // Estrenos del mes: pestañas y lista con «Añadir» a Por descargar.
+// ♡ Seguir: favoritos de lo que aún no tienes (avisa cuando se confirma la fecha o sale la temporada nueva).
+export const heartBtn = (key, on, attr = 'data-follow') => `<button class="heart${on ? ' on' : ''}" ${attr}="${esc(key)}" aria-pressed="${on}" aria-label="${on ? 'Dejar de seguir' : 'Seguir'}">${icon('heart')}</button>`;
+
 export const ESTRENO_TABS = [['todo', 'Todo'], ['series', 'Series'], ['peliculas', 'Películas'], ['cines', 'Cines'], ['juegos', 'Juegos']];
 export function estrenosView(st, label, platformNames) {
   const [mes, , anio] = label.split(' ');
@@ -519,7 +562,7 @@ export function estrenosView(st, label, platformNames) {
 }
 const estPoster = (x, g) => `<div class="poster${x.kind === 'game' ? ' sq' : ''}" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>`;
 const estTag = (x) => (x.kind === 'series' ? (x.newShow ? 'Serie nueva' : `Temporada ${x.season}`) : null);
-export function estrenosListHtml(sections, state, fmt, today) {
+export function estrenosListHtml(sections, state, fmt, today, followed = new Set()) {
   const body = sections.filter(([, l]) => l.length).map(([name, list]) => `<h2 class="sec">${esc(name)} <span class="count">${list.length}</span></h2>
     ${list.map((x) => {
       const g = generatedCover(x.title, x.kind);
@@ -527,18 +570,19 @@ export function estrenosListHtml(sections, state, fmt, today) {
       return `<div class="crow est" data-estrow="${esc(x.key)}" role="button" tabindex="0">
         ${estPoster(x, g)}
         <div class="ctext"><b>${esc(x.title)}</b><small>${esc([`${x.date < today ? 'Salió' : 'Sale'} el ${fmt(x.date)}`, x.platformName, estTag(x)].filter(Boolean).join(' · '))}</small></div>
-        ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : s === 'wanted' ? '<span class="badge want">por descargar</span>' : `<button class="btn ghost" data-est="${esc(x.key)}">Añadir</button>`}</div>`;
+        ${s === 'owned' ? '<span class="badge">ya lo tienes</span>' : `${heartBtn(x.key, followed.has(x.key))}${s === 'wanted' ? '<span class="badge want">por descargar</span>' : `<button class="btn ghost" data-est="${esc(x.key)}">Añadir</button>`}`}</div>`;
     }).join('')}`).join('');
   return body || '<p class="empty">No encontré estrenos para esto este mes.</p>';
 }
 // Ficha rápida de un estreno (hoja que sube desde abajo).
-export function estrenoSheet(x, fmt) {
+export function estrenoSheet(x, fmt, following = false) {
   const g = generatedCover(x.title, x.kind);
   const meta = [fmt(x.date), x.platformName ?? (x.kind === 'movie' ? 'Cines' : null), estTag(x)].filter(Boolean).join(' · ');
   return `<div class="sheet" id="est-sheet" role="dialog" aria-label="${esc(x.title)}"><div class="estsheet">
     <div class="esthead">${estPoster(x, g)}<div><strong>${esc(x.title)}</strong>${x.alt?.[0] ? `<small>${esc(x.alt[0])}</small>` : ''}<small>${esc(meta)}</small><small id="est-gen"></small></div></div>
     <p class="estsyn" id="est-syn">Cargando sinopsis…</p>
     <button class="btn" id="est-add">Añadir a Por descargar</button>
+    <button class="btn ghost followbtn${following ? ' on' : ''}" id="est-follow">${icon('heart')}<span>${following ? 'Siguiendo' : 'Seguir y avisarme'}</span></button>
     <button class="btn ghost" data-close>Cerrar</button></div></div>`;
 }
 

@@ -64,8 +64,12 @@ public class CheckWorker extends Worker {
             JSONObject seen = new JSONObject(prefs.getString("seen", "{}"));
             checkVersion(ctx, state, seen);
             checkSeries(ctx, state, seen);
-            checkMovies(ctx, state, seen);
+            List<String[]> digital = new ArrayList<>();
+            try { digital = parseDigital(get(DIGITAL)); } catch (Exception ignored) { /* sin la lista */ }
+            checkMovies(ctx, state, seen, digital);
+            checkFollowing(ctx, state, seen, digital);
             prefs.edit().putString("seen", seen.toString()).putLong("lastRun", System.currentTimeMillis()).apply();
+            StashWidget.updateAll(ctx);
         } catch (Exception e) {
             prefs.edit().putString("lastError", String.valueOf(e.getMessage())).apply();
         }
@@ -121,13 +125,11 @@ public class CheckWorker extends Worker {
     }
 
     // ——— Estrenos digitales (DVDsReleaseDates) de lo que está en «Por descargar» ———
-    private void checkMovies(Context ctx, JSONObject state, JSONObject seen) throws Exception {
+    private void checkMovies(Context ctx, JSONObject state, JSONObject seen, List<String[]> list) throws Exception {
         JSONArray movies = state.optJSONArray("movies");
         if (movies == null || movies.length() == 0) return;
         JSONObject st = seen.optJSONObject("movies");
         if (st == null) { st = new JSONObject(); seen.put("movies", st); }
-        List<String[]> list = new ArrayList<>();
-        try { list = parseDigital(get(DIGITAL)); } catch (Exception ignored) { /* sin la lista */ }
         String today = today();
         for (int i = 0; i < movies.length(); i++) {
             JSONObject mv = movies.getJSONObject(i);
@@ -160,6 +162,102 @@ public class CheckWorker extends Worker {
             }
             st.put(id, s);
         }
+    }
+
+    // ——— «Siguiendo»: fecha confirmada (cines en Wikidata, digital en DVDsReleaseDates) y temporada nueva (TVMaze) ———
+    private void checkFollowing(Context ctx, JSONObject state, JSONObject seen, List<String[]> digital) throws Exception {
+        JSONObject fol = state.optJSONObject("following");
+        if (fol == null) return;
+        String today = today();
+        String recent = daysAgo(7);
+        JSONObject fm = seen.optJSONObject("fmov");
+        if (fm == null) { fm = new JSONObject(); seen.put("fmov", fm); }
+        JSONArray movies = fol.optJSONArray("movies");
+        if (movies != null) for (int i = 0; i < movies.length(); i++) {
+            JSONObject mv = movies.getJSONObject(i);
+            String id = mv.getString("id");
+            try {
+                JSONObject rec = fm.optJSONObject(id);
+                if (rec == null) {
+                    rec = new JSONObject();
+                    JSONArray dates = new JSONArray();
+                    if (!mv.isNull("known") && !mv.optString("known").isEmpty()) dates.put(mv.optString("known"));
+                    rec.put("dates", dates);
+                }
+                JSONArray dates = rec.getJSONArray("dates");
+                String title = mv.optString("title");
+                String theater = mv.isNull("imdb") ? null : theaterDate(mv.optString("imdb"));
+                String dig = null;
+                List<String> names = new ArrayList<>();
+                names.add(key(title));
+                JSONArray alt = mv.optJSONArray("alt");
+                if (alt != null) for (int k = 0; k < alt.length(); k++) names.add(key(alt.optString(k)));
+                for (String[] hit : digital) if (names.contains(key(hit[0]))) { dig = hit[1]; break; }
+                if (theater != null && theater.compareTo(recent) >= 0 && !contains(dates, theater)) {
+                    if (notify(ctx, "Fecha confirmada en cines", "«" + title + "» se estrena en cines el " + fmt(theater) + ".")) dates.put(theater);
+                }
+                if (dig != null && dig.compareTo(recent) >= 0 && !contains(dates, dig)) {
+                    if (notify(ctx, "Fecha confirmada en digital", "«" + title + "» sale en digital el " + fmt(dig) + ".")) dates.put(dig);
+                }
+                fm.put(id, rec);
+            } catch (Exception ignored) { /* esta película, la próxima vez */ }
+        }
+        JSONObject fs = seen.optJSONObject("fser");
+        if (fs == null) { fs = new JSONObject(); seen.put("fser", fs); }
+        JSONArray series = fol.optJSONArray("series");
+        if (series != null) for (int i = 0; i < series.length(); i++) {
+            JSONObject s = series.getJSONObject(i);
+            String id = s.getString("id");
+            try {
+                int known = fs.has(id) ? fs.getInt(id) : s.optInt("knownSeason", 0);
+                JSONArray eps = new JSONArray(get("https://api.tvmaze.com/shows/" + s.getInt("tvmaze") + "/episodes"));
+                int newest = known;
+                for (int k = 0; k < eps.length(); k++) {
+                    JSONObject e = eps.getJSONObject(k);
+                    String day = e.optString("airdate", "");
+                    if (e.optInt("number", 0) == 1 && e.optInt("season") > newest && !day.isEmpty() && day.compareTo(today) <= 0) newest = e.optInt("season");
+                }
+                if (newest > known) {
+                    if (notify(ctx, "Temporada nueva: " + s.optString("title"), "La temporada " + newest + " ya se estrenó.")) fs.put(id, newest);
+                } else {
+                    fs.put(id, known);
+                }
+            } catch (Exception ignored) { /* esta serie, la próxima vez */ }
+        }
+    }
+
+    /** Primera fecha de estreno (con día) en Wikidata a partir del ID de IMDb. */
+    private static String theaterDate(String imdb) throws Exception {
+        if (imdb == null || !imdb.startsWith("tt")) return null;
+        JSONObject s = new JSONObject(get("https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement:P345%3D" + imdb + "&srlimit=1&format=json"));
+        JSONArray hits = s.optJSONObject("query") == null ? null : s.getJSONObject("query").optJSONArray("search");
+        if (hits == null || hits.length() == 0) return null;
+        String qid = hits.getJSONObject(0).optString("title");
+        JSONObject c = new JSONObject(get("https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=" + qid + "&property=P577&format=json"));
+        JSONArray claims = c.optJSONObject("claims") == null ? null : c.getJSONObject("claims").optJSONArray("P577");
+        String best = null;
+        if (claims != null) for (int i = 0; i < claims.length(); i++) {
+            JSONObject v = claims.getJSONObject(i).optJSONObject("mainsnak");
+            JSONObject dv = v == null ? null : v.optJSONObject("datavalue");
+            JSONObject val = dv == null ? null : dv.optJSONObject("value");
+            if (val == null || val.optInt("precision") < 11 || "deprecated".equals(claims.getJSONObject(i).optString("rank"))) continue;
+            String t = val.optString("time", "");
+            if (t.length() < 11) continue;
+            String d = t.substring(1, 11);
+            if (best == null || d.compareTo(best) < 0) best = d;
+        }
+        return best;
+    }
+
+    private static boolean contains(JSONArray a, String v) {
+        for (int i = 0; i < a.length(); i++) if (v.equals(a.optString(i))) return true;
+        return false;
+    }
+
+    private static String daysAgo(int n) {
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return f.format(new Date(System.currentTimeMillis() - n * 86400000L));
     }
 
     // ——— Utilidades ———
