@@ -1,2 +1,2 @@
 // Única fuente del número de versión: el compilador y la pantalla de Ajustes lo leen de aquí.
-export const APP_VERSION = '1.2.4';
+export const APP_VERSION = '1.2.5';

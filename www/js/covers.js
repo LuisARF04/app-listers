@@ -152,6 +152,17 @@ const SOURCES = {
       .filter((d) => want.test(d.qid ?? '') && d.i?.imageUrl)
       .map((d) => ({ title: d.l, year: d.y ?? null, url: d.i.imageUrl.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'imdb' }));
   },
+  // Películas «Franquicia Movie N»: IMDb las conoce por su subtítulo en inglés. Se busca la franquicia con el año
+  // y vale solo si ese año hay una única película suya (Conan, Pokémon y One Piece estrenan una al año).
+  async 'imdb-num'(item, fetcher) {
+    const m = /^(.*?\S)\s+(?:Movie|Pel[ií]cula|Film)\s+\d{1,3}\b/i.exec(item.title);
+    if (item.kind !== 'movie' || !m || !item.year) return [];
+    const base = compact(m[1]);
+    const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${q(`${m[1]} ${item.year}`)}.json`);
+    const same = (j?.d ?? []).filter((d) => /^(movie|tvMovie|video)$/.test(d.qid ?? '') && d.y === item.year && d.i?.imageUrl && compact(d.l).startsWith(base));
+    if (same.length !== 1) return [];
+    return [{ title: item.matchTitle ?? item.title, year: item.year, url: same[0].i.imageUrl.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'imdb' }];
+  },
   async wikidata(item, fetcher) {
     const name = programSearchName(item.title);
     const W = 'https://www.wikidata.org/w/api.php?';
@@ -347,7 +358,7 @@ export function coverTiersFor(item) {
     if (item.collection === 'animes') return [['anilist', 'kitsu', 'shikimori'], ['puente', 'puente-es'], ['wikipedia']];
     return item.collection === 'novelas' ? [['ecured', 'puente', 'puente-es'], ['wikipedia-es', 'tvmaze', 'imdb']] : [['puente', 'puente-es', 'tvmaze', 'imdb'], ['wikipedia-es', 'wikipedia']];
   }
-  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb', 'saga'], ['wikipedia-es', 'wikipedia', 'anilist', 'kitsu']];
+  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb', 'imdb-num', 'saga'], ['wikipedia-es', 'wikipedia', 'anilist', 'kitsu']];
   if (item.kind === 'game') return [['switch'], ['eshop', 'wikipedia', 'imdb'], ['wikipedia-es']];
   if (item.kind === 'program') return [['iconos', 'sitio'], ['wikidata']];
   return [];
@@ -422,13 +433,36 @@ function attemptsFor(item) {
   return list;
 }
 
+// Fuentes que dan la carátula de IMDb: en películas se prueban con todos los títulos antes que las demás.
+export const IMDB_SOURCES = new Set(['puente', 'puente-es', 'imdb', 'imdb-num', 'saga']);
 export async function findCoverUrl(item, fetcher, opts = {}) {
+  if (item.kind === 'movie') return findMovieCover(item, fetcher, opts);
   const [first, ...rest] = attemptsFor(item);
   const hit = await findCoverUrlFor(first, fetcher, opts);
   if (hit) return hit;
   for (const it of rest) {
     try { const h = await findCoverUrlFor(it, fetcher, opts); if (h) return h; } catch { /* sin respuesta: siguiente intento */ }
   }
+  return null;
+}
+
+async function findMovieCover(item, fetcher, opts) {
+  let answered = false, err = null;
+  for (const imdb of [true, false]) {
+    const skip = (n) => IMDB_SOURCES.has(n) !== imdb || !!opts.skip?.(n);
+    for (const it of attemptsFor(item)) {
+      try {
+        const h = await findCoverUrlFor(it, fetcher, { ...opts, skip });
+        answered = true;
+        if (h) return h;
+      } catch (e) {
+        if (e.status === 429) throw e;
+        if (e.message !== 'sin-fuentes') answered = true;
+        err ??= e;
+      }
+    }
+  }
+  if (!answered && err) throw err;
   return null;
 }
 
@@ -510,6 +544,7 @@ export async function testSources(fetcher) {
     kitsu: { collection: 'animes', kind: 'series', title: 'Naruto' },
     shikimori: { collection: 'animes', kind: 'series', title: 'Naruto' },
     imdb: { collection: 'marvel', kind: 'movie', title: 'Iron Man', year: 2008 },
+    'imdb-num': { collection: 'peliculas', kind: 'movie', title: 'Detective Conan Movie 26: El Submarino de Hierro Negro', year: 2023 },
     puente: { collection: 'peliculas', kind: 'movie', title: 'Los Vengadores', year: 2012 },
     'puente-es': { collection: 'peliculas', kind: 'movie', title: 'El bueno, el feo y el malo', year: 1966 },
     tvmaze: { collection: 'marvel', kind: 'series', title: 'Loki' },

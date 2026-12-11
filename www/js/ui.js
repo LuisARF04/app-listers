@@ -357,7 +357,7 @@ export function iconGridHtml(slugs) {
 
 export const SOURCE_LABELS = {
   anilist: 'AniList', kitsu: 'Kitsu', tvmaze: 'TVMaze',
-  wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', wikidata: 'Wikidata (logos)', puente: 'Wikidata → IMDb', 'puente-es': 'Wikipedia (es) → IMDb', switch: 'Nintendo (iconos)', eshop: 'eShop Nintendo', iconos: 'Iconos (jsDelivr)', ecured: 'EcuRed',
+  wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', 'imdb-num': 'IMDb (por año)', wikidata: 'Wikidata (logos)', puente: 'Wikidata → IMDb', 'puente-es': 'Wikipedia (es) → IMDb', switch: 'Nintendo (iconos)', eshop: 'eShop Nintendo', iconos: 'Iconos (jsDelivr)', ecured: 'EcuRed',
 };
 
 export function sourcesResultHtml(list) {

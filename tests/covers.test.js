@@ -29,8 +29,8 @@ test('coverSourcesFor lists the fallback chain per kind', () => {
   assert.deepEqual(coverSourcesFor(it('marvel', 'series', 'A')), ['puente', 'puente-es', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('series', 'series', 'A')), ['puente', 'puente-es', 'tvmaze', 'imdb', 'wikipedia-es', 'wikipedia']);
   assert.deepEqual(coverSourcesFor(it('novelas', 'series', 'A')), ['ecured', 'puente', 'puente-es', 'wikipedia-es', 'tvmaze', 'imdb']);
-  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'saga', 'wikipedia-es', 'wikipedia', 'anilist', 'kitsu']);
-  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'saga', 'wikipedia-es', 'wikipedia', 'anilist', 'kitsu']);
+  assert.deepEqual(coverSourcesFor(it('dc', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'imdb-num', 'saga', 'wikipedia-es', 'wikipedia', 'anilist', 'kitsu']);
+  assert.deepEqual(coverSourcesFor(it('peliculas', 'movie', 'A')), ['puente', 'puente-es', 'imdb', 'imdb-num', 'saga', 'wikipedia-es', 'wikipedia', 'anilist', 'kitsu']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'game', 'A')), ['switch', 'eshop', 'wikipedia', 'imdb', 'wikipedia-es']);
   assert.deepEqual(coverSourcesFor(it('programas', 'program', 'A')), ['iconos', 'sitio', 'wikidata']);
   assert.deepEqual(coverSourcesFor(it('juegos', 'tool', 'A')), []);
@@ -150,7 +150,7 @@ test('testSources reports each source as ok or failing', async () => {
   const by = Object.fromEntries(out.map((r) => [r.source, r.ok]));
   assert.equal(by.tvmaze, true);
   assert.equal(by.kitsu, false);
-  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'shikimori', 'imdb', 'wikidata', 'ecured', 'puente', 'switch', 'eshop', 'sitio', 'saga', 'iconos', 'puente-es', 'tvmaze', 'wikipedia', 'wikipedia-es']);
+  assert.deepEqual(out.map((r) => r.source), ['anilist', 'kitsu', 'shikimori', 'imdb', 'imdb-num', 'wikidata', 'ecured', 'puente', 'switch', 'eshop', 'sitio', 'saga', 'iconos', 'puente-es', 'tvmaze', 'wikipedia', 'wikipedia-es']);
 });
 
 const opts = (fetcher, store, extra = {}) => ({ fetcher, store, intervalMs: 0, retryMs: 0, imageLoader: async (u) => `BLOB(${u})`, ...extra });

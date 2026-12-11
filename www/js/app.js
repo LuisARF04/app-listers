@@ -4,7 +4,7 @@ import { createStore, idbAdapter } from './store.js';
 import { esc, plural, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
 import { applyOverrides, folderPaths, folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
 import { importLst, saveParts } from './importer.js';
-import { programSearchName, searchTitles, createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources } from './covers.js';
+import { programSearchName, searchTitles, createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources, IMDB_SOURCES } from './covers.js';
 import { APP_VERSION } from './version.js';
 import { createNavStack } from './nav.js';
 import { createDetailsQueue } from './details.js';
@@ -73,14 +73,22 @@ const detailsQueue = createDetailsQueue({
 const nav = createNavStack();
 let replacing = false;
 let openSheetClose = null;
+// Al volver atrás, cada pantalla sigue por donde ibas (posición guardada al salir de ella).
+const scrollMem = new Map();
+let curHash = location.hash || '#/';
 function onHashChange() {
   const h = location.hash || '#/';
+  scrollMem.set(curHash, scrollY);
+  curHash = h;
   let dir = 'fwd';
   if (replacing) { nav.replaceTop(h); replacing = false; dir = 'back'; } else dir = nav.visit(h) === 'back' ? 'back' : 'fwd';
+  const back = dir === 'back';
   if (TABS.some(([t]) => t === h)) dir = 'tab';
   openSheetClose?.();
   route();
   animateEnter(dir);
+  const y = back ? scrollMem.get(h) : 0;
+  if (y) { scrollTo(0, y); requestAnimationFrame(() => scrollTo(0, y)); }
 }
 // Transición entre pantallas: entra deslizándose (adelante/atrás) o con un fundido (barra de abajo).
 function animateEnter(dir) {
@@ -192,12 +200,18 @@ async function upgradeCatalog() {
   return stale;
 }
 
+// En Programas todo instalador es un programa (y busca su icono), aunque el catálogo se guardara con una versión vieja.
+function fixKinds(cols) {
+  const p = cols.programas;
+  if (p?.items?.some((i) => i.kind === 'tool')) cols.programas = { ...p, items: p.items.map((i) => (i.kind === 'tool' ? { ...i, kind: 'program' } : i)) };
+  return cols;
+}
 // El catálogo que se ve = el guardado + los cambios hechos al mantener pulsado (mover / eliminar).
 async function reloadCollections() {
   ctx.overrides = await store.getOverrides();
   ctx.wanted = await store.getWanted();
   setCustomCollections(await store.getCustomCollections());
-  ctx.collections = applyWanted(applyOverrides(await store.loadAll(), ctx.overrides), ctx.wanted);
+  ctx.collections = applyWanted(applyOverrides(fixKinds(await store.loadAll()), ctx.overrides), ctx.wanted);
 }
 
 // Lo que estaba «por descargar» y ya aparece en un listado se quita de la lista y sale en Novedades.
@@ -629,6 +643,14 @@ async function boot() {
         if ((await store.getCover(it.id))?.source === 'none') await store.clearCover(it.id);
       }
       await store.setFlag('covers-v9');
+    }
+    // covers-imdb: las películas con carátula de AniList, Kitsu o Wikipedia se buscan de nuevo, ahora IMDb primero.
+    if (!(await store.getFlag('covers-imdb-v1'))) {
+      for (const it of allItems().filter((i) => i.kind === 'movie' && !i.wanted)) {
+        const c = await store.getCover(it.id);
+        if (c && c.source !== 'manual' && !IMDB_SOURCES.has(c.source)) await store.clearCover(it.id);
+      }
+      await store.setFlag('covers-imdb-v1');
     }
     if (ctx.staleLists.length) {
       const names = ctx.staleLists.map((k) => COLLECTIONS.find((c) => c.key === k)?.name ?? k).join(', ');

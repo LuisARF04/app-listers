@@ -75,3 +75,26 @@ test('Programas: un archivo suelto en la carpeta Programas cuenta como programa 
   const it = (cat.items ?? cat).find((i) => /psiphon/i.test(i.title));
   assert.equal(it?.kind, 'program');
 });
+
+test('películas: IMDb antes que AniList aunque AniList acierte con el título original', async () => {
+  _resetLocalCache();
+  const f = fake((u, o) => {
+    if (u === 'https://graphql.anilist.co') return res({ data: { Page: { media: [{ id: 26, title: { english: 'Detective Conan Movie 26: Black Iron Submarine' }, startDate: { year: 2023 }, coverImage: { large: 'https://s4.anilist.co/c26.jpg' } }] } } });
+    if (u.includes('media-imdb.com/suggestion/x/Detective%20Conan%202023') || u.includes('media-imdb.com/suggestion/x/Detective Conan 2023'))
+      return res({ d: [{ id: 'tt1', l: 'Detective Conan: Black Iron Submarine', y: 2023, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/c26._V1_.jpg' } },
+        { id: 'tt2', l: 'Detective Conan', y: 1996, qid: 'tvSeries', i: { imageUrl: 'https://m.media-amazon.com/images/M/serie._V1_.jpg' } }] });
+    return res({}, 404);
+  });
+  const r = await findCoverUrl(movie('Detective Conan Movie 26: El Submarino de Hierro Negro', 2023, ['Sagas', 'Detective Conan']), f);
+  assert.match(r?.url ?? '', /c26\._V1_/);
+});
+
+test('«Movie N» en IMDb: si ese año hay dos películas de la franquicia, no adivina', async () => {
+  _resetLocalCache();
+  const f = fake((u) => (u.includes('media-imdb.com/suggestion/x/')
+    ? res({ d: [{ id: 'tt1', l: 'Detective Conan: A', y: 2023, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/a._V1_.jpg' } },
+      { id: 'tt3', l: 'Detective Conan: B', y: 2023, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/b._V1_.jpg' } }] })
+    : res({}, 404)));
+  const r = await findCoverUrl(movie('Detective Conan Movie 26: El Submarino de Hierro Negro', 2023, ['Sagas', 'Detective Conan']), f);
+  assert.equal(r, null);
+});
