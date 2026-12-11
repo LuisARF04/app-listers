@@ -7,9 +7,10 @@ test('Dual 1080p → 1080p con audio latino e inglés', () => {
   assert.deepEqual(m.qualities, ['1080p']);
   assert.deepEqual(m.audio, ['Latino', 'Inglés']);
 });
-test('WEB-DL 1080p Latino → solo latino', () => {
+test('«Latino» en el nombre cuenta como Dual: latino e inglés', () => {
   const m = mediaInfo(['Loki S01E01 WEB-DL 1080p Latino WWW.X.NET.mkv']);
-  assert.deepEqual(m.audio, ['Latino']);
+  assert.deepEqual(m.audio, ['Latino', 'Inglés']);
+  assert.equal(m.dual, true);
   assert.deepEqual(m.qualities, ['1080p']);
 });
 test('Dual Audio y mezcla de calidades se ordenan de mayor a menor', () => {
@@ -54,5 +55,13 @@ test('Dual y V.O.S.E se marcan aparte', () => {
   assert.equal(mediaInfo(['Pelicula [Dual Audio] [BRrip].mkv']).dual, true);
   assert.equal(mediaInfo(['Anime 01 vose.mkv']).vose, true);
   assert.equal(mediaInfo(['Serie Subtitulado 720p.mkv']).vose, true);
-  assert.equal(mediaInfo(['Pelicula Latino 1080p.mkv']).dual, false);
+  assert.equal(mediaInfo(['Pelicula Latino 1080p.mkv']).dual, true); // «Latino» trae también inglés
+  assert.equal(mediaInfo(['Pelicula Castellano 1080p.mkv']).dual, false);
+});
+
+test('códigos de idioma antes de «subt»: «es-lat en» y «es-419 en-US» traen inglés', () => {
+  assert.deepEqual(mediaInfo(['The Green Mile (1999) WEBRip x265 1080p en es-lat subt es [GDRIVELatinoHD.net].mkv']).audio, ['Latino', 'Inglés']);
+  assert.deepEqual(mediaInfo(['Mean Girls (2004) 1080p x264 BDRip ( 12 Mbps ) audio DD5_1 es-419 en-US subt es-419 en-US.mkv']).audio, ['Latino', 'Inglés']);
+  assert.deepEqual(mediaInfo(['Vincenzo - S01E01 (x264 1080p NF WEB-DL audio es-419 ko subt es) [GDriveLatinoHD].mkv']).audio, ['Latino']);
+  assert.deepEqual(mediaInfo(['Show S01E01 720p es-lat subt en.mkv']).audio, ['Latino']);
 });

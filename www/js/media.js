@@ -25,6 +25,11 @@ export function mediaInfo(names) {
     if (/\bdual\b/i.test(n)) { a.add('Latino'); a.add('Inglés'); dual = true; }
     if (/\bv\.?o\.?s\.?e\b|\bsubtitulad[oa]\b/i.test(n)) vose = true;
     if (/\blatino\b|(^|[^a-z])lat([^a-z]|$)|es-419|es[-_]la\b/i.test(n)) a.add('Latino');
+    // Por ahora, todo lo que dice «Latino» en el nombre trae también el audio en inglés: se cuenta como Dual.
+    if (/\blatino\b/i.test(n)) { a.add('Inglés'); dual = true; }
+    // «es-lat en subt es» / «es-419 en-US subt …»: el «en» que va antes de los subtítulos es audio en inglés.
+    const pre = n.split(/\bsubt?s?\b/i)[0];
+    if (/es-(?:419|lat)\b/i.test(pre) && /(?:^|[\s(])en(?:-[a-z]{2})?(?=[\s)\]]|$)/i.test(pre)) a.add('Inglés');
     if (/castellano|espa[nñ]ol|\bes-es\b|\bspa\b/i.test(n)) a.add('Castellano');
     if (/\b(english|ingl[eé]s|eng)\b/i.test(n)) a.add('Inglés');
     // «audio es-419 en subt es-419»: idiomas del audio listados antes de «subt».

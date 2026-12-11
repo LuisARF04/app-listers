@@ -177,7 +177,7 @@ test('«en emisión» en la carpeta: estado airing, mismo id, calidad y audio po
   assert.equal(by['Serie E'].id, itemId('animes', 'Serie E', 2024), 'el id no cambia por la marca');
   assert.deepEqual([by['Serie E'].media.qualities, by['Serie E'].media.audio], [['1080p'], ['Latino', 'Inglés']]);
   assert.equal(by['Serie F'].status, 'complete');
-  assert.deepEqual(by['Serie F'].media.audio, ['Latino']);
+  assert.deepEqual(by['Serie F'].media.audio, ['Latino', 'Inglés']);
   assert.equal(by['Serie G'].status, 'airing');
   assert.equal(by['Serie G'].seasons[0].airing, true);
 });
