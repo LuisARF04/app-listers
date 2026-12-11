@@ -18,6 +18,9 @@ export function collectionStats(items, watch = {}, collections = []) {
     else q['Sin dato']++;
   }
   const latino = video.filter((i) => (i.media?.audio ?? []).some((a) => /latino/i.test(a))).length;
+  // Audios: cada título en un solo grupo.
+  const aud = { 'Dual Audio': 0, Latino: 0, Castellano: 0, 'V.O.S.E': 0, 'Sin dato': 0 };
+  for (const i of video) aud[audioGroup(i.media)]++;
   const dec = new Map();
   for (const i of video) if (i.year) { const d = `${Math.floor(i.year / 10) * 10}s`; dec.set(d, (dec.get(d) ?? 0) + 1); }
   const decades = [...dec.entries()].sort((a, b) => a[0].localeCompare(b[0]));
@@ -28,5 +31,14 @@ export function collectionStats(items, watch = {}, collections = []) {
     else if (p.done > 0) inProgress++;
   }
   const biggest = [...own].sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)).slice(0, 5);
-  return { total, byCollection, quality: Object.entries(q), latino, decades, seen: { titles: seenTitles, of: video.length, inProgress }, biggest };
+  return { total, byCollection, quality: Object.entries(q), latino, audios: Object.entries(aud), decades, seen: { titles: seenTitles, of: video.length, inProgress }, biggest };
+}
+
+export function audioGroup(m = {}) {
+  const a = m.audio ?? [];
+  if (m.dual || (a.includes('Latino') && a.includes('Inglés'))) return 'Dual Audio';
+  if (a.includes('Latino')) return 'Latino';
+  if (a.includes('Castellano')) return 'Castellano';
+  if (m.vose || m.subs) return 'V.O.S.E';
+  return 'Sin dato';
 }

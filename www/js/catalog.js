@@ -218,7 +218,7 @@ function dedupe(items) {
 }
 
 // Sube cuando cambia lo que se calcula de cada título: los listados guardados se reconstruyen.
-export const CATALOG_VERSION = 5;
+export const CATALOG_VERSION = 6; // 6: audios Dual / V.O.S.E
 
 // Las carpetas de tráilers no forman parte del título (ni son temporadas).
 function pruneTrailers(dir) {

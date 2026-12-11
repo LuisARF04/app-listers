@@ -20,9 +20,10 @@ const pick = (names, table) => table.filter(([, re]) => names.some((n) => re.tes
 
 export function mediaInfo(names) {
   const a = new Set();
-  let subs = false;
+  let subs = false, dual = false, vose = false;
   for (const n of names) {
-    if (/\bdual\b/i.test(n)) { a.add('Latino'); a.add('Inglés'); }
+    if (/\bdual\b/i.test(n)) { a.add('Latino'); a.add('Inglés'); dual = true; }
+    if (/\bv\.?o\.?s\.?e\b|\bsubtitulad[oa]\b/i.test(n)) vose = true;
     if (/\blatino\b|(^|[^a-z])lat([^a-z]|$)|es-419|es[-_]la\b/i.test(n)) a.add('Latino');
     if (/castellano|espa[nñ]ol|\bes-es\b|\bspa\b/i.test(n)) a.add('Castellano');
     if (/\b(english|ingl[eé]s|eng)\b/i.test(n)) a.add('Inglés');
@@ -40,6 +41,8 @@ export function mediaInfo(names) {
     extras: pick(names, EXTRAS),
     audio: order(a, ['Latino', 'Inglés', 'Castellano']),
     subs,
+    dual,
+    vose,
   };
 }
 

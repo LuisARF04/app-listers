@@ -6,7 +6,7 @@ const NOW = Date.parse('2026-12-10T12:00:00Z');
 
 test('followFromResult: guarda lo necesario para vigilar fechas', () => {
   const f = followFromResult({ key: 'imdb:tt1', title: 'Vengadores: Doomsday', alt: ['Avengers: Doomsday'], year: 2026, type: 'movie', imdb: 'tt1', poster: 'p.jpg', date: '2026-12-18' }, NOW);
-  assert.deepEqual(f, { key: 'imdb:tt1', kind: 'movie', title: 'Vengadores: Doomsday', alt: ['Avengers: Doomsday'], year: 2026, imdb: 'tt1', tvmaze: null, poster: 'p.jpg', anime: false, date: '2026-12-18', season: null, addedAt: NOW });
+  assert.deepEqual(f, { key: 'imdb:tt1', kind: 'movie', title: 'Vengadores: Doomsday', alt: ['Avengers: Doomsday'], year: 2026, imdb: 'tt1', tvmaze: null, poster: 'p.jpg', anime: false, date: '2026-12-18', season: null, where: null, addedAt: NOW });
   const s = followFromResult({ key: 'tvmaze:5:s3', title: 'Show', type: 'series', tvmaze: 5, season: 3, date: '2027-01-04' }, NOW);
   assert.equal(s.kind, 'series');
   assert.equal(s.season, 3);

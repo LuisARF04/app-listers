@@ -48,6 +48,8 @@ export function monthRange(now = Date.now(), offset = 0) {
 export async function monthlySeries(fetcher, platforms, now = Date.now(), cache = {}, offset = 0) {
   const { days } = monthRange(now, offset);
   const today = new Date(now).toISOString().slice(0, 10);
+  // Solo se guardan para siempre los días de hace más de 10 días: TVMaze a veces añade episodios con retraso.
+  const settled = new Date(now - 10 * 86400000).toISOString().slice(0, 10);
   const want = new Set(platforms);
   const out = new Map();
   for (const day of days) {
@@ -64,13 +66,15 @@ export async function monthlySeries(fetcher, platforms, now = Date.now(), cache 
             platform: platformOf(s.webChannel?.name) ?? platformOf(s.network?.name), newShow: e.season === 1,
             poster: s.image?.medium ?? s.image?.original ?? null, imdb: s.externals?.imdb ?? null, tvmaze: s.id,
             year: Number(String(s.premiered ?? '').slice(0, 4)) || null, anime: /anime/i.test((s.genres ?? []).join(' ')) || (s.type === 'Animation' && s.language === 'Japanese'),
-            language: s.language ?? null, type: s.type ?? null,
+            language: s.language ?? null, type: s.type ?? null, weight: s.weight ?? 0,
           };
         }).filter((x) => x.title && x.platform);
-        if (day < today) cache[url] = list;
+        if (day < settled) cache[url] = list;
       }
       for (const x of list) {
-        if (!want.has(x.platform) || out.has(x.key) || SKIP_TYPES.test(x.type ?? '') || !langOk(x.language ? [x.language] : [], x.anime)) continue;
+        // Otros idiomas solo si la serie es muy popular en TVMaze (Maxton Hall, Dark, La casa de papel…).
+        const popular = (x.weight ?? 0) >= 90;
+        if (!want.has(x.platform) || out.has(x.key) || SKIP_TYPES.test(x.type ?? '') || (!popular && !langOk(x.language ? [x.language] : [], x.anime))) continue;
         out.set(x.key, x);
       }
     }

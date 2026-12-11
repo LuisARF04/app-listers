@@ -23,3 +23,10 @@ test('collectionStats: totales, por colección, calidad, audio, décadas y lo vi
   assert.deepEqual(s.seen, { titles: 1, of: 4, inProgress: 1 });
   assert.equal(s.biggest[0].id, 'd');
 });
+
+test('collectionStats: audios en un solo grupo por título', () => {
+  const mk = (id, audio, flags = {}) => ({ id, collection: 'peliculas', kind: 'movie', year: 2020, bytes: 1, media: { qualities: [], audio, subs: false, dual: false, vose: false, ...flags }, status: 'complete', seasons: [] });
+  const items = [mk('a', ['Latino', 'Inglés'], { dual: true }), mk('b', ['Latino', 'Inglés']), mk('c', ['Latino']), mk('d', ['Castellano']),
+    mk('e', ['Inglés'], { vose: true }), mk('f', [], { subs: true }), mk('g', [])];
+  assert.deepEqual(collectionStats(items, {}, []).audios, [['Dual Audio', 2], ['Latino', 1], ['Castellano', 1], ['V.O.S.E', 2], ['Sin dato', 1]]);
+});

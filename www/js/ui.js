@@ -501,7 +501,7 @@ export function statsView(st) {
     <h2 class="sec">Por colección</h2><div class="group sgroup">${bars(st.byCollection.map((c) => [c.name, c.count]))}</div>
     <h2 class="sec">Espacio por colección</h2><div class="group sgroup">${bars(st.byCollection.map((c) => [c.name, c.bytes]).sort((a, b) => b[1] - a[1]), fmtBytes)}</div>
     <h2 class="sec">Calidad de películas y series</h2><div class="group sgroup">${bars(st.quality)}</div>
-    <h2 class="sec">Audio latino</h2><div class="group sgroup">${bars([['Con audio latino', st.latino], ['Sin audio latino', Math.max(0, st.seen.of - st.latino)]])}</div>
+    <h2 class="sec">Audios</h2><div class="group sgroup">${bars(st.audios)}</div>
     <h2 class="sec">Por década</h2><div class="group sgroup">${bars(st.decades)}</div>
     <h2 class="sec">Lo visto</h2><div class="group sgroup">${bars([['Vistos', st.seen.titles], ['A medias', st.seen.inProgress], ['Sin ver', Math.max(0, st.seen.of - st.seen.titles - st.seen.inProgress)]])}</div>
     <h2 class="sec">Lo que más ocupa</h2><div class="group">${st.biggest.map((i) => `<a class="row" href="#/i/${encodeURIComponent(i.id)}"><div>${esc(i.title)}<small>${esc(COLLECTIONS.find((c) => c.key === i.collection)?.name ?? '')}</small></div><b class="sval">${fmtBytes(i.bytes)}</b></a>`).join('')}</div>
@@ -532,7 +532,7 @@ export function estrenosRowHtml(list, label, href = '#/estrenos') {
     const [, m, d] = String(x.date ?? '').split('-').map(Number);
     const badge = x.date ? `<span class="dbadge"><b>${d}</b>${MES3[m - 1]}</span>` : '<span class="dbadge">pronto</span>';
     return `<a class="card" href="${href}"><span class="poster${x.kind === 'game' ? ' sq' : ''}" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span>
-      ${badge}</span><h3>${esc(x.title)}</h3></a>`;
+      ${badge}${x.where ? `<span class="where">${esc(x.where)}</span>` : ''}</span><h3>${esc(x.title)}</h3></a>`;
   }).join('')}</div>`;
 }
 

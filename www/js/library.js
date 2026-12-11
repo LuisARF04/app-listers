@@ -132,3 +132,46 @@ export function folderPaths(items) {
   }
   return [...seen.values()];
 }
+
+// Títulos renombrados al subir un listado nuevo: mismo tipo, misma colección y mismo año, y además
+// casi el mismo tamaño (los archivos no cambian aunque cambie el nombre) o un nombre parecido.
+// Devuelve id viejo → id nuevo, uno a uno y solo para lo que ya no existe con su id de antes.
+const norm = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const words = (t) => new Set(norm(t).split(' ').filter((w) => w.length > 1));
+function similar(a, b) {
+  const A = words(a), B = words(b);
+  if (!A.size || !B.size) return false;
+  const shared = [...A].filter((w) => B.has(w)).length;
+  return shared / Math.min(A.size, B.size) >= 0.6;
+}
+export function matchRenamed(oldItems = [], newItems = []) {
+  const newIds = new Set(newItems.map((i) => i.id));
+  const oldIds = new Set(oldItems.map((i) => i.id));
+  const gone = oldItems.filter((o) => !newIds.has(o.id) && !o.wanted);
+  const fresh = newItems.filter((n) => !oldIds.has(n.id));
+  const pairs = [];
+  for (const o of gone) {
+    for (const n of fresh) {
+      if (n.kind !== o.kind || n.collection !== o.collection) continue;
+      if (o.year && n.year && o.year !== n.year) continue;
+      const sameSize = o.bytes > 0 && n.bytes > 0 && Math.abs(o.bytes - n.bytes) / Math.max(o.bytes, n.bytes) <= 0.02;
+      const sameFiles = (o.files ?? 0) > 0 && o.files === n.files;
+      const names = [o.title, o.altTitle].filter(Boolean), nnames = [n.title, n.altTitle].filter(Boolean);
+      const sameName = names.some((a) => nnames.some((b) => similar(a, b)));
+      const score = (sameSize ? 3 : 0) + (sameFiles ? 1 : 0) + (sameName ? 3 : 0);
+      if (score >= 3) pairs.push([score, o.id, n.id, sameName]);
+    }
+  }
+  // Sin nombre parecido (solo tamaño/archivos) se acepta únicamente si no hay otra opción posible, ni de un lado ni del otro.
+  const perOld = new Map(), perNew = new Map();
+  for (const [, o, n, named] of pairs) if (!named) { perOld.set(o, (perOld.get(o) ?? 0) + 1); perNew.set(n, (perNew.get(n) ?? 0) + 1); }
+  const ok = pairs.filter(([, o, n, named]) => named || (perOld.get(o) === 1 && perNew.get(n) === 1));
+  ok.sort((a, b) => b[0] - a[0]);
+  const map = new Map(), used = new Set();
+  for (const [, o, n] of ok) {
+    if (map.has(o) || used.has(n)) continue;
+    map.set(o, n);
+    used.add(n);
+  }
+  return map;
+}

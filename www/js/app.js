@@ -1,5 +1,5 @@
 import { parseLst, decodeBytes } from './parser.js';
-import { buildCatalogFromTexts, partKey, CATALOG_VERSION, searchItems } from './catalog.js';
+import { buildCatalogFromTexts, partKey, CATALOG_VERSION, searchItems, collectionFromFilename } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
 import { esc, plural, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
 import { applyOverrides, folderPaths, folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
@@ -53,7 +53,18 @@ const queue = createCoverQueue({
 });
 const detCache = new Map(); // id -> ficha (null = aún no descargada)
 const onItem = (id) => location.hash === `#/i/${encodeURIComponent(id)}`;
-function redrawItem() { const y = scrollY; route(); scrollTo(0, y); }
+// Repintar sin perder dónde estabas: ni el desplazamiento vertical ni el de las filas que se deslizan de lado.
+function redrawItem() {
+  const y = scrollY;
+  const shelves = [...app.querySelectorAll('.shelf')].map((el) => [el.previousElementSibling?.textContent ?? '', el.scrollLeft]);
+  route();
+  const now = [...app.querySelectorAll('.shelf')];
+  for (const [label, x] of shelves) {
+    const el = now.find((n) => (n.previousElementSibling?.textContent ?? '') === label);
+    if (el && x) el.scrollLeft = x;
+  }
+  scrollTo(0, y);
+}
 const detailsQueue = createDetailsQueue({
   fetcher, store, concurrency: 2,
   onStored: (item, d) => { detCache.set(item.id, d); if (onItem(item.id)) redrawItem(); },
@@ -266,7 +277,7 @@ const estrenosPending = {};
 const TAB_SOURCES = { todo: ['series', 'wd', 'orig', 'digital', 'cine', 'wiki', 'switch'], series: ['series'], peliculas: ['wd', 'orig', 'digital'], cines: ['cine', 'wiki'], juegos: ['switch'] };
 const tabLoading = (off, tab) => !!estrenosLoading[off] && TAB_SOURCES[tab].some((k) => estrenosPending[off]?.[k]);
 let estrenosPaint = () => {};
-const EST_V = 4;
+const EST_V = 5;
 const estrenosOf = (off) => {
   const e = ctx.estrenosMonths?.[monthRange(Date.now(), off).key];
   return e?.v === EST_V ? e : null;
@@ -340,7 +351,8 @@ async function openEstrenoSheet(x, onDone) {
 }
 
 const estrenoToResult = (x) => ({ key: x.key, title: x.title, alt: x.alt ?? [], year: x.year, type: x.kind === 'series' ? (x.anime ? 'anime' : 'series') : x.kind === 'game' ? 'game' : 'movie',
-  imdb: x.imdb ?? null, poster: x.poster ?? null, date: x.date ?? null, season: x.season ?? null, tvmaze: x.tvmaze ?? null, anime: !!x.anime });
+  imdb: x.imdb ?? null, poster: x.poster ?? null, date: x.date ?? null, season: x.season ?? null, tvmaze: x.tvmaze ?? null, anime: !!x.anime,
+  where: x.where ?? x.platformName ?? null });
 
 // ♡ Seguir / dejar de seguir. A una serie sin ID de TVMaze se le busca (para saber cuándo sale la temporada nueva).
 const followedKeys = () => new Set((ctx.following ?? []).map((f) => f.key));
@@ -362,12 +374,21 @@ async function toggleFollowing(r) {
   return !was;
 }
 const bumpHeart = (btn, on) => { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); };
+// «Ya lo tienes» / «por descargar» de cada resultado. Se recuerda mientras no cambien tus listados ni Por descargar.
+const stateCache = { sig: '', map: new Map() };
 function resultStates(results) {
-  const real = allItems().filter((i) => !i.wanted);
-  const wantedIds = new Set((ctx.wanted ?? []).map((w) => w.id));
+  const items = allItems();
+  const sig = `${items.length}|${(ctx.wanted ?? []).map((w) => w.id).join(',')}`;
+  if (stateCache.sig !== sig) { stateCache.sig = sig; stateCache.map.clear(); }
+  let real = null, wantedIds = null;
   return Object.fromEntries(results.map((r) => {
-    const w = wantedFromResult(r, { collection: '' });
-    return [r.key, wantedIds.has(w.id) ? 'wanted' : markOwned([w], real).owned.length ? 'owned' : ''];
+    if (!stateCache.map.has(r.key)) {
+      real ??= items.filter((i) => !i.wanted);
+      wantedIds ??= new Set((ctx.wanted ?? []).map((w) => w.id));
+      const w = wantedFromResult(r, { collection: '' });
+      stateCache.map.set(r.key, wantedIds.has(w.id) ? 'wanted' : markOwned([w], real).owned.length ? 'owned' : '');
+    }
+    return [r.key, stateCache.map.get(r.key)];
   }));
 }
 
@@ -642,9 +663,21 @@ function paintCovers(root = app) {
   }
 }
 
+// Dónde se estrena: «Cines», «Digital» o la plataforma (Netflix, Prime Video…).
+const whereOf = (x) => (x.where ?? (x.platform ? platformName(x.platform) : x.digital ? 'Digital' : x.kind === 'game' ? 'Switch' : x.kind === 'movie' ? 'Cines' : null));
+function whereByKey(key) {
+  for (const off of [0, 1]) {
+    const e = estrenosOf(off);
+    if (!e) continue;
+    if ((e.cinema ?? []).some((x) => x.key === key)) return 'Cines';
+    const m = moviesOf(e).find((x) => x.key === key) ?? (e.series ?? []).find((x) => x.key === key);
+    if (m) return whereOf(m);
+  }
+  return null;
+}
 function homeEstrenosHtml() {
   const today = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-  const films = [0, 1].flatMap((off) => { const e = estrenosOf(off); return e ? [...(e.cinema ?? []), ...moviesOf(e)] : []; })
+  const films = [0, 1].flatMap((off) => { const e = estrenosOf(off); return e ? [...(e.cinema ?? []).map((x) => ({ ...x, where: 'Cines' })), ...moviesOf(e).map((x) => ({ ...x, where: whereOf(x) }))] : []; })
     .filter((x) => x.date >= today).sort((a, b) => a.date.localeCompare(b.date));
   const withPoster = films.filter((x) => x.poster);
   const list = (withPoster.length >= 6 ? withPoster : films).slice(0, 14);
@@ -978,14 +1011,24 @@ function routeInner() {
     const items = allItems();
     const byId = new Map(items.map((i) => [i.id, i]));
     const thumbs = Object.fromEntries(COLLECTIONS.map((c) => [c.key, (ctx.collections[c.key]?.items ?? []).find((i) => coverUrls.has(i.id))?.id]));
-    estrenosPaint = () => { const el = document.getElementById('home-estrenos'); if (el) el.innerHTML = homeEstrenosHtml(); };
+    estrenosPaint = () => {
+      const el = document.getElementById('home-estrenos');
+      if (!el) return;
+      const html = homeEstrenosHtml();
+      if (el.dataset.html === html) return; // nada cambió: no se toca (ni se pierde el desplazamiento)
+      const x = el.querySelector('.shelf')?.scrollLeft ?? 0;
+      el.innerHTML = html;
+      el.dataset.html = html;
+      const sh = el.querySelector('.shelf');
+      if (sh && x) sh.scrollLeft = x;
+    };
     if (navigator.onLine !== false) { loadEstrenos().catch(() => {}); loadEstrenos({ off: 1 }).catch(() => {}); }
     app.innerHTML = homeView(ctx.collections, {
       thumbs, estrenosHtml: homeEstrenosHtml(),
       intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
       continueHtml: shelfHtml('Seguir viendo', continueWatching(items, ctx.watch).slice(0, 12), viewOpts()),
       favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),
-      followingHtml: estrenosRowHtml(upcomingFollowed(ctx.following).slice(0, 14), 'Siguiendo', '#/siguiendo'),
+      followingHtml: estrenosRowHtml(upcomingFollowed(ctx.following).slice(0, 14).map((f) => ({ ...f, where: f.where ?? whereByKey(f.key) })), 'Siguiendo', '#/siguiendo'),
       episodesHtml: episodesHomeHtml(byId), update: ctx.update?.available ? ctx.update : null,
     });
     ctx.introDone = true;
@@ -1021,14 +1064,42 @@ function chooseCollection() {
   });
 }
 
+// Un listado nuevo reemplaza el de su colección entera. Si la colección tenía varias partes y solo llega una, se pregunta.
+function askReplace(collection, others) {
+  const name = COLLECTIONS.find((c) => c.key === collection)?.name ?? collection;
+  return new Promise((resolve) => {
+    document.getElementById('action-sheet')?.remove();
+    document.body.insertAdjacentHTML('beforeend', `<div class="sheet" id="action-sheet" role="alertdialog" aria-label="Reemplazar listado"><div>
+      <strong>${esc(name)} tenía ${others.length + 1} archivos</strong>
+      <p class="lede">Si este archivo trae toda la colección, reemplaza todo y no saldrán títulos repetidos. Si es solo una parte, se cambia solo esa.</p>
+      <button class="btn" data-r="all">Reemplazar todo ${esc(name)}</button>
+      <button class="btn ghost" data-r="part">Solo esta parte</button></div></div>`);
+    const sheet = document.getElementById('action-sheet');
+    const done = (v) => { sheet.remove(); if (openSheetClose === close) openSheetClose = null; resolve(v); };
+    const close = () => done(false);
+    openSheetClose = close;
+    sheet.addEventListener('click', (e) => { if (e.target === sheet) return close(); const b = e.target.closest('[data-r]'); if (b) done(b.dataset.r === 'all'); });
+  });
+}
+
 async function importFiles(files) {
   const names = Object.fromEntries(COLLECTIONS.map((c) => [c.key, c.name]));
+  const inBatch = {};
+  for (const f of files) { const c = collectionFromFilename(f.name); if (c) inBatch[c] = (inBatch[c] ?? 0) + 1; }
+  const touched = new Set();
+  const decideReplace = async (col, others) => {
+    if (touched.has(col)) return false; // otra parte del mismo envío: se suma
+    touched.add(col);
+    if (!others.length || (inBatch[col] ?? 0) > 1) return true;
+    return askReplace(col, others);
+  };
   for (const f of files) {
     try {
-      const r = await importLst({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }, store, chooseCollection);
+      const r = await importLst({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }, store, chooseCollection, decideReplace);
       if (r.ok) {
+        for (const [o, n] of r.renamedMap ?? []) if (coverUrls.has(o)) { coverUrls.set(n, coverUrls.get(o)); coverUrls.delete(o); }
         const n = (r.news?.added.length ?? 0) + (r.news?.grown.length ?? 0);
-        toast(`${names[r.collection]} actualizado: ${r.items} títulos${n ? ` · ${n} con novedades` : ''}`);
+        toast(`${names[r.collection]} actualizado: ${r.items} títulos${n ? ` · ${n} con novedades` : ''}${r.renamed ? ` · ${r.renamed} renombrados conservan lo tuyo` : ''}`);
       }
       else if (r.reason === 'no-es-listado') toast(`"${f.name}" no parece un listado .lst`);
     } catch (e) {
@@ -1037,6 +1108,9 @@ async function importFiles(files) {
   }
   await reloadCollections();
   ctx.news = await store.getNews();
+  ctx.watch = await store.getWatch();
+  ctx.favs = await store.getFavs();
+  ctx.episodes = await store.getMeta('episodes', {});
   await checkOwned();
   route();
   startCovers();

@@ -277,3 +277,22 @@ test('monthlySwitchGames: juegos de Switch (original) que salen este mes, del eS
   assert.match(asked, /dates_released_dts:\[2026-12-01T00:00:00Z TO 2027-01-01T00:00:00Z/);
   assert.deepEqual(r.map((x) => [x.title, x.date, x.kind, x.poster]), [['Kirby Nuevo', '2026-12-04', 'game', 'https://img/k.jpg']]);
 });
+
+test('monthlySeries: una serie muy popular en otro idioma sí sale (Maxton Hall, alemán)', async () => {
+  const show = (id, name, lang, weight) => ({ id, name, language: lang, type: 'Scripted', weight, genres: [], webChannel: { name: 'Prime Video' }, image: null, externals: {} });
+  const eps = [{ season: 3, number: 1, airdate: '2026-12-05', _embedded: { show: show(1, 'Maxton Hall', 'German', 97) } },
+    { season: 1, number: 1, airdate: '2026-12-05', _embedded: { show: show(2, 'Serie polaca', 'Polish', 40) } }];
+  const f = async (url) => (url.includes('date=2026-12-05') && url.includes('/web?') ? res(eps) : res([]));
+  assert.deepEqual((await monthlySeries(f, ['prime'], NOW)).map((x) => x.title), ['Maxton Hall']);
+});
+
+test('monthlySeries: los días recientes se vuelven a pedir (TVMaze añade episodios tarde)', async () => {
+  const show = { id: 7, name: 'Nueva', language: 'English', type: 'Scripted', weight: 80, genres: [], webChannel: { name: 'Netflix' }, image: null, externals: {} };
+  const cache = {};
+  let late = false;
+  const f = async (url) => (url.includes('date=2026-12-03') && url.includes('/web?') && late ? res([{ season: 1, number: 1, airdate: '2026-12-03', _embedded: { show } }]) : res([]));
+  assert.deepEqual(await monthlySeries(f, ['netflix'], NOW, cache), []);
+  late = true;
+  // Un día después: el 3 de diciembre fue hace menos de 10 días, se vuelve a pedir y aparece.
+  assert.deepEqual((await monthlySeries(f, ['netflix'], NOW + 86400000, cache)).map((x) => x.title), ['Nueva']);
+});

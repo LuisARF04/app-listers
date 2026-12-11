@@ -73,3 +73,26 @@ test('varias partes: «-1» se suma a la colección y volver a cargarla la reemp
   assert.deepEqual((await store.loadCollection('series')).items.map((i) => i.title), ['Serie A', 'Serie C']);
   assert.deepEqual(Object.keys(await store.getParts('series')), ['part0', 'part1']);
 });
+
+test('importLst: si se decide reemplazar, la parte vieja no queda y no hay repetidos', async () => {
+  const { createStore, memoryAdapter } = await import('../www/js/store.js');
+  const { importLst } = await import('../www/js/importer.js');
+  const store = createStore(memoryAdapter());
+  // Formato real: carpeta terminada en «\\», archivos sangrados debajo, tamaño en la columna de la derecha.
+  const W = 120;
+  const line = (name, size = '') => name.padEnd(W) + ' ' + size.padStart(15);
+  const lst = (rows) => ['File name'.padEnd(W) + ' Size', '-'.repeat(W) + ' ' + '-'.repeat(15),
+    ...rows.flatMap(([folder, file, b]) => [line(`${folder}\\`), line(`   ${file}`, b)])].join('\r\n') + '\r\n';
+  const enc = (t) => new TextEncoder().encode(t);
+  await importLst({ name: 'peliculas.lst', bytes: enc(lst([['Brave [2012] [HD]', 'Brave [Dual 1080p].mkv', '5,050,544,506']])) }, store, null);
+  await importLst({ name: 'peliculas-1.lst', bytes: enc(lst([['Up [2009] [HD]', 'Up [Dual 1080p].mkv', '3,000,000,000']])) }, store, null);
+  assert.equal(Object.keys(await store.getParts('peliculas')).length, 2);
+  // Nuevo listado completo, con el nombre cambiado: reemplaza todo.
+  const r = await importLst({ name: 'peliculas.lst', bytes: enc(lst([['Valiente [2012] [HD]', 'Valiente [Dual 1080p].mkv', '5,050,544,506'], ['Up [2009] [HD]', 'Up [Dual 1080p].mkv', '3,000,000,000']])) },
+    store, null, async () => true);
+  assert.equal(Object.keys(await store.getParts('peliculas')).length, 1);
+  const titles = (await store.loadCollection('peliculas')).items.map((i) => i.title).sort();
+  assert.deepEqual(titles, ['Up', 'Valiente']);
+  assert.equal(r.renamed, 1);
+  assert.equal(r.news.added.length, 0, 'un renombrado no es una novedad');
+});

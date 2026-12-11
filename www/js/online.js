@@ -124,9 +124,10 @@ export function markOwned(wanted = [], items = []) {
   const remaining = [];
   const group = (k) => (k === 'movie' ? 'movie' : k === 'game' ? 'game' : 'series');
   for (const w of wanted) {
+    // Primero lo barato (tipo y año) y solo después los nombres: así entrar en Estrenos es inmediato.
     const item = items.find((i) => !i.wanted && group(i.kind) === group(w.kind)
-      && [w.title, ...(w.alt ?? [])].some((t) => titleMatches({ ...w, title: t }, { title: i.title, alt: [i.altTitle].filter(Boolean) }))
-      && (!w.year || !i.year || Math.abs(w.year - i.year) <= 1));
+      && (!w.year || !i.year || Math.abs(w.year - i.year) <= 1)
+      && [w.title, ...(w.alt ?? [])].some((t) => titleMatches({ ...w, title: t }, { title: i.title, alt: [i.altTitle].filter(Boolean) })));
     if (item) owned.push({ wanted: w, item }); else remaining.push(w);
   }
   return { owned, remaining };

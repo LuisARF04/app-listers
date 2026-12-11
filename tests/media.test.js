@@ -18,7 +18,7 @@ test('Dual Audio y mezcla de calidades se ordenan de mayor a menor', () => {
   assert.deepEqual(m.audio, ['Latino', 'Inglés']);
 });
 test('sin pistas en los nombres → vacío', () => {
-  assert.deepEqual(mediaInfo(['S02E04.mkv']), { qualities: [], sources: [], codecs: [], hdr: [], extras: [], audio: [], subs: false });
+  assert.deepEqual(mediaInfo(['S02E04.mkv']), { qualities: [], sources: [], codecs: [], hdr: [], extras: [], audio: [], subs: false, dual: false, vose: false });
 });
 test('«lat» suelto cuenta como latino pero no dentro de otra palabra', () => {
   assert.deepEqual(mediaInfo(['Show S01E01 Lat 720p.mkv']).audio, ['Latino']);
@@ -47,4 +47,12 @@ test('origen del vídeo, códec, HDR y subtítulos', () => {
   assert.deepEqual(c.hdr, ['HDR10', 'Dolby Vision']);
   assert.deepEqual(c.extras, ['IMAX', '60 FPS']);
   assert.deepEqual(mediaInfo(['Película castellano.mkv']).audio, ['Castellano']);
+});
+
+test('Dual y V.O.S.E se marcan aparte', () => {
+  assert.equal(mediaInfo(['Pelicula [Dual 1080p].mkv']).dual, true);
+  assert.equal(mediaInfo(['Pelicula [Dual Audio] [BRrip].mkv']).dual, true);
+  assert.equal(mediaInfo(['Anime 01 vose.mkv']).vose, true);
+  assert.equal(mediaInfo(['Serie Subtitulado 720p.mkv']).vose, true);
+  assert.equal(mediaInfo(['Pelicula Latino 1080p.mkv']).dual, false);
 });

@@ -7,7 +7,7 @@ export function followFromResult(r, now = Date.now()) {
   const kind = r.type === 'series' || r.type === 'anime' || r.kind === 'series' ? 'series' : r.type === 'game' || r.kind === 'game' ? 'game' : 'movie';
   return {
     key: r.key, kind, title: r.title, alt: r.alt ?? [], year: r.year ?? null, imdb: r.imdb ?? null, tvmaze: r.tvmaze ?? null,
-    poster: r.poster ?? null, anime: r.type === 'anime' || !!r.anime, date: r.date ?? null, season: r.season ?? null, addedAt: now,
+    poster: r.poster ?? null, anime: r.type === 'anime' || !!r.anime, date: r.date ?? null, season: r.season ?? null, where: r.where ?? null, addedAt: now,
   };
 }
 
