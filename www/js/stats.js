@@ -36,7 +36,7 @@ export function collectionStats(items, watch = {}, collections = []) {
 
 export function audioGroup(m = {}) {
   const a = m.audio ?? [];
-  if (m.dual || (a.includes('Latino') && a.includes('Inglés'))) return 'Dual Audio';
+  if (m.dual || (a.includes('Latino') && a.length > 1)) return 'Dual Audio';
   if (a.includes('Latino')) return 'Latino';
   if (a.includes('Castellano')) return 'Castellano';
   if (m.vose || m.subs) return 'V.O.S.E';

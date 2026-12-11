@@ -218,7 +218,7 @@ function dedupe(items) {
 }
 
 // Sube cuando cambia lo que se calcula de cada título: los listados guardados se reconstruyen.
-export const CATALOG_VERSION = 7; // 7: «Latino» cuenta como Dual
+export const CATALOG_VERSION = 8; // 8: Dual = latino + cualquier otro idioma
 
 // Las carpetas de tráilers no forman parte del título (ni son temporadas).
 function pruneTrailers(dir) {

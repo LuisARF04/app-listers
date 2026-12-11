@@ -62,6 +62,13 @@ test('Dual y V.O.S.E se marcan aparte', () => {
 test('códigos de idioma antes de «subt»: «es-lat en» y «es-419 en-US» traen inglés', () => {
   assert.deepEqual(mediaInfo(['The Green Mile (1999) WEBRip x265 1080p en es-lat subt es [GDRIVELatinoHD.net].mkv']).audio, ['Latino', 'Inglés']);
   assert.deepEqual(mediaInfo(['Mean Girls (2004) 1080p x264 BDRip ( 12 Mbps ) audio DD5_1 es-419 en-US subt es-419 en-US.mkv']).audio, ['Latino', 'Inglés']);
-  assert.deepEqual(mediaInfo(['Vincenzo - S01E01 (x264 1080p NF WEB-DL audio es-419 ko subt es) [GDriveLatinoHD].mkv']).audio, ['Latino']);
+  const v = mediaInfo(['Vincenzo - S01E01 (x264 1080p NF WEB-DL audio es-419 ko subt es) [GDriveLatinoHD].mkv']);
+  assert.deepEqual(v.audio, ['Latino', 'Coreano']);
+  assert.equal(v.dual, true); // latino y otro idioma, el que sea
+  const t = mediaInfo(['Titanic (1997) x264 WEB-DL1080p es-lat es-es en subt en es pt - [GDRIVELatinoHD.NET].mkv']);
+  assert.deepEqual(t.audio, ['Latino', 'Inglés', 'Castellano']);
+  assert.equal(t.dual, true); // con tres idiomas sigue siendo Dual
   assert.deepEqual(mediaInfo(['Show S01E01 720p es-lat subt en.mkv']).audio, ['Latino']);
+  assert.equal(mediaInfo(['Show S01E01 720p es-lat subt en.mkv']).dual, false); // los subtítulos no cuentan
+  assert.deepEqual(mediaInfo(['Anime 01 es-419 ja subt es.mkv']).audio, ['Latino', 'Japonés']);
 });
