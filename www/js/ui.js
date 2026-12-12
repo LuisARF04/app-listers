@@ -124,7 +124,7 @@ export function homeView(collections, o = {}) {
     ${newsHtml}
     ${o.episodesHtml ?? ''}
     <div id="home-estrenos">${o.estrenosHtml ?? ''}</div>
-    ${o.continueHtml ?? ''}${o.favsHtml ?? ''}
+    ${o.favsHtml ?? ''}
     <h2 class="sec">Colecciones</h2>
     <nav class="clist">${rows}</nav>
     <a class="pendlink" href="#/estadisticas" id="stats-link">${icon('chart')}<span>Estadísticas<small>Calidad, audio, décadas y lo que has visto</small></span>${icon('chev')}</a>
@@ -553,7 +553,7 @@ export function statsView(st) {
 }
 
 // Siguiendo: lo que marcaste con ♡, con su fecha si ya se sabe.
-export function followingView(list, fmt) {
+export function followingView(list, fmt, continueHtml = '') {
   const rows = list.map((f) => {
     const g = generatedCover(f.title, f.kind);
     const meta = [f.date ? fmt(f.date) : 'Sin fecha todavía', f.kind === 'series' ? 'Serie' : f.kind === 'game' ? 'Juego' : 'Película'].join(' · ');
@@ -563,6 +563,7 @@ export function followingView(list, fmt) {
       ${heartBtn(f.key, true)}</div>`;
   }).join('');
   return `${bar({ title: 'Siguiendo', back: '#/', settings: true })}<main>
+    ${continueHtml}${continueHtml ? '<h2 class="sec">Próximos</h2>' : ''}
     <p class="lede">Te aviso cuando se confirme la fecha de estreno de una película (en cines o en digital) y cuando salga la temporada nueva de una serie.</p>
     ${rows || '<p class="empty">Todavía no sigues nada. Toca ♡ en un estreno o en el buscador.</p>'}</main>`;
 }

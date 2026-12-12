@@ -1,7 +1,7 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalogFromTexts, partKey, CATALOG_VERSION, searchItems, collectionFromFilename } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { esc, plural, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, updateResultHtml, sourcesResultHtml } from './ui.js';
+import { esc, plural, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, sourcesResultHtml } from './ui.js';
 import { applyOverrides, folderPaths, folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
 import { importLst, saveParts } from './importer.js';
 import { programSearchName, searchTitles, createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources, IMDB_SOURCES } from './covers.js';
@@ -1023,7 +1023,8 @@ function routeInner() {
     app.innerHTML = statsView(collectionStats(allItems(), ctx.watch, COLLECTIONS.map((c) => [c.key, c.name])));
   } else if (h === '#/siguiendo') {
     const draw = () => {
-      app.innerHTML = followingView(upcomingFollowed(ctx.following).concat((ctx.following ?? []).filter((f) => f.date && f.date < new Date().toISOString().slice(0, 10))), fmtDate);
+      const cont = shelfHtml('Seguir viendo', continueWatching(allItems(), ctx.watch).slice(0, 12), viewOpts());
+      app.innerHTML = followingView(upcomingFollowed(ctx.following).concat((ctx.following ?? []).filter((f) => f.date && f.date < new Date().toISOString().slice(0, 10))), fmtDate, cont);
       app.querySelectorAll('[data-follow]').forEach((b) => b.addEventListener('click', async (e) => {
         e.stopPropagation();
         const f = ctx.following.find((x) => x.key === b.dataset.follow);
@@ -1144,7 +1145,8 @@ function routeInner() {
     });
     const exp = app.querySelector('#backup-export'); if (exp) exp.onclick = exportBackup;
     const bf = app.querySelector('#backup-file'); if (bf) bf.onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importBackup(f); };
-    const uc = app.querySelector('#update-check'); if (uc) uc.onclick = runUpdateCheck;
+    const uc = app.querySelector('#update-check');
+    paintUpdate();
     app.querySelector('#glass-toggle')?.addEventListener('click', async (e) => {
       const b = e.currentTarget;
       ctx.glass = !ctx.glass;
@@ -1153,7 +1155,9 @@ function routeInner() {
       applyTheme();
       await store.setMeta('glass', ctx.glass);
     });
-    if (ctx.update?.available && uc) runUpdateCheck();
+    // Desde el aviso «Actualizar» de Inicio: busca y empieza a descargar sola.
+    if (uc && upd.act === 'check' && (ctx.update?.available || ctx.autoUpdate)) runUpdateCheck({ auto: !!ctx.autoUpdate });
+    ctx.autoUpdate = false;
     const st = app.querySelector('#sources-test'); if (st) st.onclick = runSourcesTest;
   } else {
     const items = allItems();
@@ -1174,11 +1178,11 @@ function routeInner() {
     app.innerHTML = homeView(ctx.collections, {
       thumbs, estrenosHtml: homeEstrenosHtml(),
       intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
-      continueHtml: shelfHtml('Seguir viendo', continueWatching(items, ctx.watch).slice(0, 12), viewOpts()),
       favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),
       episodesHtml: episodesHomeHtml(byId), update: ctx.update?.available ? ctx.update : null,
     });
     ctx.introDone = true;
+    app.querySelector('#update-go')?.addEventListener('click', () => { ctx.autoUpdate = true; });
     app.querySelector('main')?.addEventListener('click', (e) => {
       const c = e.target.closest('.card[data-ekey]');
       const x = c && homeEst.get(c.dataset.ekey);
@@ -1332,14 +1336,33 @@ async function checkNewVersion() {
 async function downloadedVersion() {
   try { return (await apkPlugin()?.downloaded?.())?.version || null; } catch { return null; }
 }
-async function runUpdateCheck() {
-  const out = document.getElementById('update-result');
-  out.textContent = 'Buscando…';
+// Cuadro de actualización de Ajustes: el botón de la derecha cambia (Buscar → Descargar → % → Instalar) y el texto
+// de la izquierda explica; así el cuadro no cambia de tamaño. El estado se conserva al salir y volver a Ajustes.
+let upd = { text: 'Busca si hay una versión nueva', btn: 'Buscar', act: 'check', pct: null, res: null };
+function paintUpdate() {
+  const out = document.getElementById('update-result'), b = document.getElementById('update-check');
+  if (!out || !b) return;
+  out.textContent = upd.text;
+  b.textContent = upd.pct != null ? `${upd.pct} %` : upd.btn;
+  b.classList.toggle('prog', upd.pct != null);
+  b.classList.toggle('go', upd.act === 'download' || upd.act === 'install');
+  b.style.setProperty('--p', `${Math.max(0, upd.pct ?? 0)}%`);
+  b.setAttribute('aria-busy', String(upd.act === 'busy'));
+  b.onclick = () => {
+    if (upd.act === 'check') runUpdateCheck();
+    else if (upd.act === 'download') downloadUpdate(upd.res);
+    else if (upd.act === 'install') installUpdate();
+  };
+}
+const setUpd = (o) => { upd = { ...upd, pct: null, ...o }; paintUpdate(); };
+async function runUpdateCheck({ auto = false } = {}) {
+  setUpd({ text: 'Buscando…', act: 'busy' });
   const res = await checkForUpdate(ctx.version, fetcher);
-  if (res?.available && (await downloadedVersion()) === res.version) res.ready = true;
-  out.innerHTML = updateResultHtml(res);
-  const btn = document.getElementById('update-install');
-  if (btn) btn.onclick = () => (res.ready ? installUpdate() : downloadUpdate(res));
+  if (res?.error) return setUpd({ text: res.error === 'sin-conexion' ? 'Sin conexión. Inténtalo con internet.' : 'No se pudo leer la última versión. Inténtalo más tarde.', btn: 'Buscar', act: 'check' });
+  if (!res?.available) return setUpd({ text: `Ya tienes la última versión (${res?.version ?? APP_VERSION})`, btn: 'Buscar', act: 'check' });
+  if ((await downloadedVersion()) === res.version) return setUpd({ text: `La versión ${res.version} ya está descargada`, btn: 'Instalar', act: 'install', res });
+  setUpd({ text: `Hay una versión nueva: ${res.version}`, btn: 'Descargar', act: 'download', res });
+  if (auto) downloadUpdate(res);
 }
 // Al abrir: una descarga vieja (de esta versión o anterior) ya no sirve.
 async function clearOldDownload() {
@@ -1348,40 +1371,30 @@ async function clearOldDownload() {
 }
 
 async function installUpdate() {
-  const out = document.getElementById('update-result');
   try {
     const r = await apkPlugin().install();
     waitingPermission = !!r?.needsPermission;
     if (waitingPermission) toast('Activa «Permitir desde esta fuente» y vuelve: la instalación sigue sola');
-  } catch (e) { if (out) out.textContent = e?.message ?? 'No se pudo abrir el instalador'; }
+  } catch (e) { setUpd({ text: e?.message ?? 'No se pudo abrir el instalador', btn: 'Instalar', act: 'install' }); }
 }
 
 async function downloadUpdate(res) {
   const U = apkPlugin();
-  const out = document.getElementById('update-result');
-  if (!U) { // fuera del teléfono (navegador): descarga normal
-    window.open(res.url, '_blank');
-    return;
-  }
+  if (!U) { window.open(res.url, '_blank'); return; } // fuera del teléfono (navegador): descarga normal
   const mb = (n) => (n / 1048576).toFixed(1).replace('.', ',');
-  out.innerHTML = `Descargando ${esc(res.version)}… <span id="upd-pct"></span><span class="updbar"><i id="upd-bar"></i></span>`;
+  setUpd({ text: `Descargando ${res.version}…`, act: 'busy', pct: 0 });
   let h = null;
   try {
     h = await U.addListener('progress', (e) => {
-      const bar = document.getElementById('upd-bar');
-      if (bar) bar.style.width = `${Math.max(0, e.percent)}%`;
-      const t = document.getElementById('upd-pct');
-      if (t) t.textContent = e.total ? ` ${mb(e.bytes)} de ${mb(e.total)} MB` : '';
+      setUpd({ text: `Descargando ${res.version}${e.total ? ` · ${mb(e.bytes)} de ${mb(e.total)} MB` : '…'}`, act: 'busy', pct: e.percent >= 0 ? e.percent : upd.pct ?? 0 });
     });
-  } catch { /* sin barra de progreso */ }
+  } catch { /* sin avance */ }
   try {
     await U.download({ url: res.url, version: res.version });
-    out.innerHTML = `Versión ${esc(res.version)} descargada. Si cerraste el instalador, toca Instalar.<br><button class="btn" id="update-install" style="margin-top:8px">Instalar</button>`;
-    document.getElementById('update-install').onclick = () => installUpdate();
+    setUpd({ text: `Versión ${res.version} descargada`, btn: 'Instalar', act: 'install', res });
     await installUpdate();
   } catch (e) {
-    out.innerHTML = `${esc(e?.message ?? 'No se pudo descargar la actualización')}<br><button class="btn" id="update-install" style="margin-top:8px">Reintentar</button>`;
-    document.getElementById('update-install').onclick = () => downloadUpdate(res);
+    setUpd({ text: e?.message ?? 'No se pudo descargar la actualización', btn: 'Reintentar', act: 'download', res });
   } finally { try { h?.remove?.(); } catch { /* nada */ } }
 }
 

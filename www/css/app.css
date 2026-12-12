@@ -420,3 +420,8 @@ html,body{background:var(--bg);overflow-x:clip}
 .hometitle{position:relative}
 .gearbtn{position:absolute;right:12px;top:28px}
 .bar h1+.icon-btn{margin-left:auto}
+/* Ajustes → Aplicación: el botón cambia (Buscar, Descargar, %, Instalar) sin cambiar el tamaño del cuadro */
+#update-check{min-width:118px;font-variant-numeric:tabular-nums}
+#update-check.go{background:var(--acc);color:var(--on-acc)}
+#update-check.prog{background:linear-gradient(90deg,color-mix(in srgb,var(--acc) 55%,transparent) var(--p),var(--raise) var(--p));color:var(--fg)}
+#update-check[aria-busy=true]{cursor:default}
