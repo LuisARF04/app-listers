@@ -279,10 +279,18 @@ public class CheckWorker extends Worker {
                 for (int k = 0; k < Math.min(SEARCHES_PER_SITE, left.size()); k++) {
                     JSONObject w = left.get((rot + k) % left.size());
                     try {
-                        String url = SiteMatcher.urls(site, w.optString("title"))[1];
-                        String page = js ? "" : getPage(url);
-                        String[] hit = SiteMatcher.find(page, url, item(w));
-                        if (hit == null && (js || !SiteMatcher.readable(page, url))) hit = SiteMatcher.find(wpSearch(site, w.optString("title")), home, item(w));
+                        String[] qs = SiteMatcher.searchQueries(w.optString("title"));
+                        String[] hit = null;
+                        boolean readable = false;
+                        for (String q : js ? new String[0] : qs) {
+                            String url = SiteMatcher.urls(site, q)[1];
+                            String page = "";
+                            try { page = getPage(url); } catch (Exception ignored) { /* el buscador no responde */ }
+                            if (SiteMatcher.readable(page, url)) readable = true;
+                            hit = SiteMatcher.find(page, url, item(w));
+                            if (hit != null) break;
+                        }
+                        if (hit == null && (js || !readable)) hit = SiteMatcher.find(wpSearch(site, qs[0]), home, item(w));
                         report(ctx, found, name, w, hit);
                     } catch (Exception ignored) { /* la próxima vez */ }
                 }

@@ -35,6 +35,8 @@ public class SiteMatcherTest {
     java.util.List<String[]> api = new java.util.ArrayList<>();
     api.add(new String[] { "Avengers: Infinity War (2018) Avengers: Infinity War", "https://lamovie.org" + SiteMatcher.apiPath("movies", "avengers-infinity-war-2018") });
     check("api", SiteMatcher.find(SiteMatcher.toHtml(api), "https://lamovie.org/", new SiteMatcher.Item("Avengers: Infinity War", new String[0], 2018, false, 0)), "https://lamovie.org/peliculas/avengers-infinity-war-2018/");
+    eq("queries", String.join("|", SiteMatcher.searchQueries("Coyote vs. Acme")), "Coyote vs Acme|Coyote vs");
+    eq("queries corto", String.join("|", SiteMatcher.searchQueries("Avengers: Doomsday")), "Avengers Doomsday");
     eq("vacía", String.valueOf(SiteMatcher.readable("<div id=app></div>", "https://lamovie.org/")), "false");
     System.out.println(fail == 0 ? "Java OK" : fail + " fallas");
     System.exit(fail == 0 ? 0 : 1);

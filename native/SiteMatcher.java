@@ -139,6 +139,13 @@ public final class SiteMatcher {
         return null;
     }
 
+    /** Lo que se escribe en el buscador del sitio: sin signos y, si es largo, también sus dos primeras palabras. */
+    public static String[] searchQueries(String title) {
+        String clean = (title == null ? "" : title).replaceAll("['’`´]", "").replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        String[] w = clean.isEmpty() ? new String[0] : clean.split(" ");
+        return w.length > 2 ? new String[] { clean, w[0] + " " + w[1] } : new String[] { clean };
+    }
+
     /** {portada, búsqueda}. Con {q} en la dirección, esa es la búsqueda; si no, la de WordPress (?s=). */
     public static String[] urls(String site, String query) {
         String raw = site.matches("(?i)^https?://.*") ? site : "https://" + site;

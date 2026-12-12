@@ -111,3 +111,21 @@ test('sitios: si no hay WordPress normal, prueba la API tipo lamovie', async () 
   const t = await testSite('https://lamovie.org/', fetcher);
   assert.equal(t.ok, true);
 });
+
+import { searchQueries } from '../www/js/sites.js';
+test('sitios: el buscador se usa sin signos (el de WordPress falla con «vs.») y, si no, con las primeras palabras', () => {
+  assert.deepEqual(searchQueries('Coyote vs. Acme'), ['Coyote vs Acme', 'Coyote vs']);
+  assert.deepEqual(searchQueries("He's All That"), ['Hes All That', 'Hes All']);
+  assert.deepEqual(searchQueries('Avengers: Doomsday'), ['Avengers Doomsday']);
+  assert.deepEqual(searchQueries('Dune'), ['Dune']);
+});
+
+test('sitios: «Coyote vs. Acme» se encuentra aunque el buscador del sitio no entienda el punto', async () => {
+  const fetcher = async (u) => {
+    const q = decodeURIComponent(u.split('?s=')[1] ?? '');
+    if (u.includes('?s=') && q === 'Coyote vs Acme') return page('<a href="/coyote-vs-acme-2026-latino/">Coyote vs Acme (2026) Latino</a>');
+    return page('<a href="/otra/">Otra (2026)</a>');
+  };
+  const [r] = await searchSites(['https://www.latinomegahd.net/'], { title: 'Coyote vs. Acme', alt: [], year: 2026, kind: 'movie' }, fetcher);
+  assert.equal(r.url, 'https://www.latinomegahd.net/coyote-vs-acme-2026-latino/');
+});

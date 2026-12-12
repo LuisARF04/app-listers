@@ -67,6 +67,14 @@ export function findOnPage(html, base, item) {
   return hit ? { url: hit[0], text: hit[1] } : null;
 }
 
+// Lo que se escribe en el buscador del sitio: sin signos (el de WordPress no encuentra «Coyote vs. Acme» con el punto)
+// y, si el título es largo, también solo sus dos primeras palabras.
+export function searchQueries(title) {
+  const clean = String(title ?? '').replace(/['’`´]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const words = clean.split(' ').filter(Boolean);
+  return words.length > 2 ? [clean, words.slice(0, 2).join(' ')] : [clean];
+}
+
 // Portada y búsqueda. Si la dirección lleva {q}, es la búsqueda del sitio; si no, se usa la de WordPress (?s=).
 export function siteUrls(site, query) {
   const raw = /^https?:\/\//i.test(site) ? site : `https://${site}`;
@@ -156,7 +164,7 @@ export async function searchSites(sites, item, fetcher = fetch, onUpdate = () =>
   return Promise.all(sites.map(async (site) => {
     let res;
     try {
-      const { home, search } = siteUrls(site, item.title);
+      const { home } = siteUrls(site, item.title);
       let readable = false;
       const look = async (url) => {
         const html = await read(url);
@@ -164,9 +172,12 @@ export async function searchSites(sites, item, fetcher = fetch, onUpdate = () =>
         return findOnPage(html, url, item);
       };
       let hit = await look(home);
-      if (!hit) hit = await look(search).catch(() => null); // si el buscador falla, queda la API de WordPress
+      for (const q of searchQueries(item.title)) {
+        if (hit) break;
+        hit = await look(siteUrls(site, q).search).catch(() => null); // si el buscador falla, queda la API de WordPress
+      }
       if (!hit) {
-        const wp = await wpPage(site, item.title, fetcher);
+        const wp = await wpPage(site, searchQueries(item.title)[0], fetcher);
         if (wp) { readable = true; hit = findOnPage(wp, home, item); }
       }
       if (!hit && !readable) throw Object.assign(new Error(), { why: 'la página no tiene enlaces que leer' });
