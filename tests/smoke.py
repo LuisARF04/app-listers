@@ -1,5 +1,5 @@
 """Prueba de humo visual: arranca el servidor estático y recorre las pantallas en móvil."""
-import subprocess, sys, time, pathlib
+import json, subprocess, sys, time, pathlib
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -101,8 +101,16 @@ try:
                 check(page.locator(".srow").count() >= 8, "estadísticas con sus barras")
                 page.goto(f"http://localhost:{PORT}/index.html#/buscar")
                 page.wait_for_selector("[data-res]", timeout=15000)
+                fx = json.loads((ROOT / "tests/fixtures/sites.json").read_text())
+                page.route("https://www.latinomegahd.net/**", lambda route: route.fulfill(status=200, content_type="text/html", headers={"Access-Control-Allow-Origin": "*"}, body=fx["pages"]["latino"]["html"].replace("Avengers: Doomsday (2026)", "Avengers: Doomsday (2017)").replace("avengers-doomsday-2026", "avengers-doomsday-2017")))
+                for host in ["https://www.descargatepelis.com/**", "https://pelismkvhd.com/**", "https://pelisenhd.org/**"]:
+                    page.route(host, lambda route: route.fulfill(status=200, content_type="text/html", headers={"Access-Control-Allow-Origin": "*"}, body="<a href='/x/'>Otra cosa (2026)</a>"))
                 page.locator("[data-res]", has_text="2017").first.click()
                 page.wait_for_selector("#add-col")
+                page.wait_for_selector("#action-sheet .sitebox a.sitego", timeout=15000)
+                page.wait_for_function("document.querySelector('#action-sheet .sitebox small').textContent.includes('Está en 1 sitio')", timeout=15000)
+                check(page.locator("#action-sheet .sitebox span", has_text="No está").count() == 3, "al tocar un resultado dice en qué sitios está (1) y en cuáles no (3)")
+                page.screenshot(path=str(SHOTS / f"{theme}-sitios-resultado.png"))
                 page.select_option("#add-col", "marvel")
                 page.fill("#add-folder-name", "Próximos")
                 page.click("#action-sheet [data-ok='1']")
@@ -118,6 +126,8 @@ try:
                 page.wait_for_selector("#unwant")
                 page.wait_for_selector("#release .relbox")
                 check(page.locator("#release .relbox").count() == 1, "la ficha por descargar muestra el estreno")
+                page.wait_for_selector("#sitesbox a.sitego", timeout=15000)
+                check("latinomegahd.net" in page.inner_text("#sitesbox"), "la ficha por descargar dice en qué sitios está")
                 page.click("#unwant")
                 page.wait_for_timeout(400)
                 page.goto(f"http://localhost:{PORT}/index.html#/por-descargar")

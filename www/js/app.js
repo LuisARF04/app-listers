@@ -13,8 +13,8 @@ import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
 import { refFromCover, fetchDetails } from './details.js';
-import { DEFAULT_SITES, siteName, siteUrls, findOnPage, testSite } from './sites.js';
-import { statsView, followingView, listsView, sitesView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, estrenoSheet, tabbarHtml, TABS } from './ui.js';
+import { DEFAULT_SITES, siteName, siteUrls, findOnPage, testSite, searchSites, key as siteKey } from './sites.js';
+import { statsView, followingView, listsView, sitesView, sitesBoxHtml, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, estrenoSheet, tabbarHtml, TABS } from './ui.js';
 import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, monthlyCinemaDvd, cinemaBigOnly, mergeCinema, monthlyPlatformOriginals, monthlySwitchGames, platformName } from './estrenos.js';
 import { imdbPoster, req } from './covers.js';
 import { toggleFollow, followStateForWorker, upcomingFollowed } from './following.js';
@@ -451,6 +451,36 @@ function paintSites(app) {
   });
 }
 
+// «En tus sitios» en la ficha de Por descargar y al tocar un resultado del buscador.
+// Lo encontrado se guarda 15 minutos, así volver a la ficha no repite las visitas.
+const siteHits = new Map();
+function paintSitesBox(el, item) {
+  if (!el || !ctx.sites?.length || !['movie', 'series'].includes(item.kind)) return;
+  const k = `${item.kind}|${siteKey(item.title)}|${item.year ?? ''}|${ctx.sites.join(',')}`;
+  el.dataset.k = k;
+  let entry = siteHits.get(k);
+  const draw = () => { if (el.isConnected) el.innerHTML = sitesBoxHtml(ctx.sites, entry.results); };
+  if (!entry || Date.now() - entry.at > 15 * 60 * 1000) {
+    entry = { at: Date.now(), results: {} };
+    siteHits.set(k, entry);
+    searchSites(ctx.sites, item, fetch, (r) => {
+      entry.results[r.site] = r;
+      const now = document.getElementById(el.id);
+      if (now && now !== el && now.dataset.k === k) el = now; // la ficha se volvió a dibujar
+      draw();
+    });
+  }
+  el.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-ext]');
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openExternal(a.href);
+  });
+  draw();
+}
+const resultItem = (r) => ({ title: r.title, alt: r.alt ?? [], year: r.year ?? null, kind: r.type === 'movie' ? 'movie' : 'series' });
+
 // Avisos con la app cerrada: código nativo propio (tareas periódicas de Android). Se le pasa lo que tiene que vigilar.
 const nativePlugin = () => window.Capacitor?.Plugins?.StashNative ?? null;
 let syncTimer = null;
@@ -488,6 +518,7 @@ const DEFAULT_COL = { movie: 'peliculas', series: 'series', anime: 'animes', gam
 function openAddSheet(r, onDone) {
   openSheet(addWantedSheet(r, COLLECTIONS, DEFAULT_COL[r.type] ?? 'peliculas'), () => {});
   const sheet = document.getElementById('action-sheet');
+  if (r.type !== 'game') paintSitesBox(sheet.querySelector('#sitesbox'), resultItem(r));
   const col = sheet.querySelector('#add-col'), colName = sheet.querySelector('#add-col-name');
   const folder = sheet.querySelector('#add-folder'), folderName = sheet.querySelector('#add-folder-name');
   let paths = [];
@@ -876,6 +907,10 @@ function routeInner() {
       episodesHtml: episodeCandidate(it) ? episodesBoxHtml(ctx.episodes[it.id], fmtDate) : '',
     });
     if (isMovieWanted && !ctx.releases[it.id]) refreshReleases({ only: it.id });
+    if (it.wanted) {
+      const wd = (ctx.wanted ?? []).find((x) => x.id === it.id);
+      paintSitesBox(app.querySelector('#sitesbox'), { title: it.title, alt: wd?.alt ?? (it.altTitle ? [it.altTitle] : []), year: it.year, kind: it.kind });
+    }
     if (episodeCandidate(it) && Date.now() - (ctx.episodes[it.id]?.checkedAt ?? 0) > HALF_DAY) {
       checkEpisodes(it).then(() => { if (onItem(it.id) && (ctx.episodes[it.id]?.newCount || ctx.episodes[it.id]?.next)) redrawItem(); });
     }

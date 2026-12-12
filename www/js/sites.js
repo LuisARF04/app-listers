@@ -82,3 +82,28 @@ export async function testSite(site, fetcher = fetch) {
     return { site, ok: false, why: 'no abre desde tu conexión' };
   }
 }
+
+// Busca un título en todos los sitios a la vez: primero en la portada y, si no está, con el buscador del sitio.
+// onUpdate recibe cada sitio en cuanto termina. Resultado por sitio: found (con url y texto), none o error (con why).
+export async function searchSites(sites, item, fetcher = fetch, onUpdate = () => {}) {
+  const read = async (url) => {
+    const r = await fetcher(url, { headers: { Accept: 'text/html' } });
+    if (!r.ok) throw Object.assign(new Error(), { why: `responde ${r.status}` });
+    const html = await r.text();
+    if (isBlocked(html)) throw Object.assign(new Error(), { why: 'pide verificar que eres humano' });
+    return html;
+  };
+  return Promise.all(sites.map(async (site) => {
+    let res;
+    try {
+      const { home, search } = siteUrls(site, item.title);
+      let hit = findOnPage(await read(home), home, item);
+      if (!hit) hit = findOnPage(await read(search), search, item);
+      res = hit ? { site, status: 'found', ...hit } : { site, status: 'none' };
+    } catch (e) {
+      res = { site, status: 'error', why: e.why ?? 'no abre desde tu conexión' };
+    }
+    onUpdate(res);
+    return res;
+  }));
+}

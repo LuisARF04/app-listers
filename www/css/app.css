@@ -405,3 +405,7 @@ html,body{background:var(--bg);overflow-x:clip}
 .addrow input:focus{border-color:var(--acc)}
 .row small.ok{color:var(--ok)}.row small.bad{color:var(--bad)}
 #site-add{margin-top:14px}
+.sitebox strong{display:block;margin-bottom:4px}
+.sitebox b{font-weight:500}
+.sitego{color:var(--acc);font-weight:600;text-decoration:none;min-height:32px;display:inline-flex;align-items:center}
+.sheet .sitebox{margin:12px 0 4px}

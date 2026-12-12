@@ -311,7 +311,7 @@ export function itemView(it, backHref, o = {}) {
       <button class="btn ghost danger" id="unwant">Quitar de Por descargar</button>
       <button class="btn ghost" id="cover-change">Cambiar carátula</button>
     </div>
-    <div id="release">${o.releaseHtml ?? ''}</div>` : `<div class="actions">
+    <div id="release">${o.releaseHtml ?? ''}</div><div id="sitesbox"></div>` : `<div class="actions">
       <button class="btn${w?.seen ? '' : ' ghost'}" id="seen" aria-pressed="${!!w?.seen}">${icon('check')}${w?.seen ? 'Visto' : 'Marcar como visto'}</button>
       <button class="btn ghost${o.fav ? ' fav' : ''}" id="fav" aria-pressed="${!!o.fav}" aria-label="Favorito">${icon('star')}${o.fav ? 'Favorito' : 'Añadir a favoritos'}</button>
       <button class="btn ghost" id="cover-change">Cambiar carátula</button>
@@ -619,12 +619,28 @@ export function addWantedSheet(r, cols, defaultKey) {
     <label class="lbl" for="add-folder">Carpeta</label>
     <select id="add-folder" class="field"></select>
     <input id="add-folder-name" class="field" placeholder="Nombre de la carpeta" value="Por descargar">
+    <div id="sitesbox"></div>
     <button class="btn" data-ok="1">Añadir a Por descargar</button>
     <button class="btn ghost" data-ok="">Cancelar</button></div></div>`;
 }
 
 export function folderOptions(paths) {
   return `<option value="__new" selected>Carpeta nueva (escribe su nombre)</option><option value="">Sin carpeta</option>${paths.map((p, i) => `<option value="${i}">${esc(p.join(' › '))}</option>`).join('')}`;
+}
+
+// En tus sitios: en cuáles de los sitios guardados está ese título, con enlace para abrir la página.
+export function sitesBoxHtml(sites, results = {}) {
+  if (!sites.length) return '';
+  const rows = sites.map((u) => {
+    const r = results[u];
+    const right = !r ? '<span>Buscando…</span>'
+      : r.status === 'found' ? `<a class="sitego" href="${esc(r.url)}" data-ext title="${esc(r.text)}">Está · Abrir</a>`
+      : r.status === 'none' ? '<span>No está</span>' : `<span title="${esc(r.why)}">No abre</span>`;
+    return `<div><b>${esc(siteName(u))}</b>${right}</div>`;
+  }).join('');
+  const found = sites.filter((u) => results[u]?.status === 'found').length, done = sites.every((u) => results[u]);
+  const sum = done ? (found ? `Está en ${plural(found, 'sitio', 'sitios')}.` : 'Todavía no está en ninguno de tus sitios.') : 'Buscando en tus sitios…';
+  return `<div class="relbox sitebox"><strong>En tus sitios</strong>${rows}<small>${sum}</small></div>`;
 }
 
 // Estreno de un título «por descargar»: en cines, en digital y de dónde sale la fecha.
