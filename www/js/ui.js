@@ -752,7 +752,7 @@ export function wantedView(groups, releaseLine) {
         <div class="ctext"><b>${esc(it.title)}</b><small>${esc([it.year, ...(it.path ?? [])].filter(Boolean).join(' · '))}</small>
           ${releaseLine(it) ? `<small class="rel">${releaseLine(it)}</small>` : ''}</div></div>`;
     }).join('')}`).join('')
-    : '<p class="empty">Nada por descargar. Usa «Buscar en internet» para añadir títulos.</p>';
+    : '<p class="empty">Nada por descargar. Busca títulos en la pestaña Buscar para añadirlos.</p>';
   return `${bar({ title: 'Por descargar', back: '#/', settings: true })}<main>
-    <p><a class="btn ghost" href="#/buscar">Buscar en internet</a></p>${body}</main>`;
+    ${body}</main>`;
 }

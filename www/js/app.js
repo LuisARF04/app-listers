@@ -1036,7 +1036,7 @@ function routeInner() {
   } else if (h === '#/siguiendo') {
     const draw = () => {
       const all = allItems();
-      const cont = shelfHtml('Seguir viendo', continueWatching(all, ctx.watch).slice(0, 12), viewOpts()) + episodesHomeHtml(new Map(all.map((i) => [i.id, i])));
+      const cont = shelfHtml('Seguir viendo', continueWatching(all, ctx.watch).slice(0, 12), viewOpts());
       app.innerHTML = followingView(upcomingFollowed(ctx.following).concat((ctx.following ?? []).filter((f) => f.date && f.date < new Date().toISOString().slice(0, 10))), fmtDate, cont);
       app.querySelectorAll('[data-follow]').forEach((b) => b.addEventListener('click', async (e) => {
         e.stopPropagation();
@@ -1226,7 +1226,7 @@ function routeInner() {
     if (navigator.onLine !== false) { loadEstrenos().catch(() => {}); loadEstrenos({ off: 1 }).catch(() => {}); }
     app.innerHTML = homeView(ctx.collections, {
       thumbs, estrenosHtml: homeEstrenosHtml(),
-      intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
+      intro: !ctx.introDone, news: null /* sin «Novedades del último listado» en Inicio */, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
       favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),
       // Sin avisos en Inicio: la versión nueva está en Ajustes y los episodios nuevos en Siguiendo.
     });
