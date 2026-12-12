@@ -272,17 +272,33 @@ public class CheckWorker extends Worker {
                 String home = SiteMatcher.urls(site, "")[0];
                 String html = getPage(home);
                 if (SiteMatcher.isBlocked(html)) continue;
+                boolean js = !SiteMatcher.readable(html, home); // la lista se carga con JavaScript: se usa la API de WordPress
                 List<JSONObject> left = new ArrayList<>();
-                for (JSONObject w : pending) if (!report(ctx, found, name, w, SiteMatcher.find(html, home, item(w)))) left.add(w);
+                for (JSONObject w : pending) if (js || !report(ctx, found, name, w, SiteMatcher.find(html, home, item(w)))) left.add(w);
                 // El buscador del sitio, por turnos: unos pocos títulos en cada revisión.
                 for (int k = 0; k < Math.min(SEARCHES_PER_SITE, left.size()); k++) {
                     JSONObject w = left.get((rot + k) % left.size());
-                    String url = SiteMatcher.urls(site, w.optString("title"))[1];
-                    try { report(ctx, found, name, w, SiteMatcher.find(getPage(url), url, item(w))); } catch (Exception ignored) { /* la próxima vez */ }
+                    try {
+                        String url = SiteMatcher.urls(site, w.optString("title"))[1];
+                        String page = js ? "" : getPage(url);
+                        String[] hit = SiteMatcher.find(page, url, item(w));
+                        if (hit == null && (js || !SiteMatcher.readable(page, url))) hit = SiteMatcher.find(wpSearch(site, w.optString("title")), home, item(w));
+                        report(ctx, found, name, w, hit);
+                    } catch (Exception ignored) { /* la próxima vez */ }
                 }
             } catch (Exception ignored) { /* el sitio no abre: la próxima vez */ }
         }
         seen.put("siteRot", rot + SEARCHES_PER_SITE);
+    }
+
+    private static String wpSearch(String site, String q) throws Exception {
+        JSONArray a = new JSONArray(getPage(SiteMatcher.wpSearch(site, q)));
+        List<String[]> items = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && o.has("url") && o.has("title")) items.add(new String[] { o.optString("title"), o.optString("url") });
+        }
+        return SiteMatcher.toHtml(items);
     }
 
     private static SiteMatcher.Item item(JSONObject w) {

@@ -22,6 +22,11 @@ public class SiteMatcherTest {
     eq("urls", String.join("|", SiteMatcher.urls("latinomegahd.net", "Avengers: Doomsday")), "https://latinomegahd.net/|https://latinomegahd.net/?s=Avengers%3A%20Doomsday");
     eq("urls q", String.join("|", SiteMatcher.urls("https://x.com/buscar/{q}", "La Odisea")), "https://x.com/|https://x.com/buscar/La%20Odisea");
     eq("name", SiteMatcher.name("https://www.descargatepelis.com/"), "descargatepelis.com");
+    eq("wp url", SiteMatcher.wpSearch("https://lamovie.org/", "Avengers: Doomsday"), "https://lamovie.org/wp-json/wp/v2/search?search=Avengers%3A%20Doomsday&per_page=30");
+    java.util.List<String[]> wp = new java.util.ArrayList<>();
+    wp.add(new String[] { "Avengers: Doomsday (2026) &#8211; Latino", "https://lamovie.org/peliculas/avengers-doomsday-2026/" });
+    check("wp", SiteMatcher.find(SiteMatcher.toHtml(wp), "https://lamovie.org/", new SiteMatcher.Item("Avengers: Doomsday", new String[0], 2026, false)), "https://lamovie.org/peliculas/avengers-doomsday-2026/");
+    eq("vacía", String.valueOf(SiteMatcher.readable("<div id=app></div>", "https://lamovie.org/")), "false");
     System.out.println(fail == 0 ? "Java OK" : fail + " fallas");
     System.exit(fail == 0 ? 0 : 1);
   }

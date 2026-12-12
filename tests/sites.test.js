@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { findOnPage, isBlocked, siteUrls, siteName } from '../www/js/sites.js';
+import { findOnPage, isBlocked, siteUrls, siteName, testSite } from '../www/js/sites.js';
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/sites.json', import.meta.url)));
 
@@ -53,4 +53,25 @@ test('sitios: buscar un título en todos, primero la portada y luego el buscador
 test('sitios: si no está ni en la portada ni en el buscador, dice que no está', async () => {
   const out = await searchSites(['https://pelismkvhd.com/'], { title: 'Nada', alt: [], year: 2026, kind: 'movie' }, async () => page('<a href="/y/">Otra (2026)</a>'));
   assert.equal(out[0].status, 'none');
+});
+
+import { wpSearchUrl, wpToHtml } from '../www/js/sites.js';
+const WP = JSON.stringify([
+  { id: 1, title: 'Avengers: Doomsday (2026) &#8211; Latino', url: 'https://lamovie.org/peliculas/avengers-doomsday-2026/', type: 'post', subtype: 'movies' },
+  { id: 2, title: 'Avengers: Endgame (2019)', url: 'https://lamovie.org/peliculas/avengers-endgame/', type: 'post', subtype: 'movies' },
+]);
+
+test('sitios WordPress con JavaScript: la búsqueda de su API', () => {
+  assert.equal(wpSearchUrl('https://lamovie.org/', 'Avengers: Doomsday'), 'https://lamovie.org/wp-json/wp/v2/search?search=Avengers%3A%20Doomsday&per_page=30');
+  assert.equal(findOnPage(wpToHtml(WP), 'https://lamovie.org/', { title: 'Avengers: Doomsday', alt: [], year: 2026, kind: 'movie' })?.url, 'https://lamovie.org/peliculas/avengers-doomsday-2026/');
+  assert.equal(wpToHtml('<html>no</html>'), '');
+});
+
+test('sitios: si la portada y la búsqueda vienen vacías, usa la API de WordPress', async () => {
+  const fetcher = async (u) => (u.includes('/wp-json/') ? page(WP) : page('<html><head><title>La Movie</title></head><body><div id="app"></div></body></html>'));
+  const [r] = await searchSites(['https://lamovie.org/'], { title: 'Avengers: Doomsday', alt: [], year: 2026, kind: 'movie' }, fetcher);
+  assert.equal(r.url, 'https://lamovie.org/peliculas/avengers-doomsday-2026/');
+  const t = await testSite('https://lamovie.org/', fetcher);
+  assert.equal(t.ok, true);
+  assert.equal(t.via, 'wp');
 });

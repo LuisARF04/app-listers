@@ -395,7 +395,7 @@ export function sitesView(sites, results = {}) {
   const rows = sites.map((u, i) => {
     const r = results[u];
     const status = !r ? esc(u) : r.testing ? 'Probando…' : r.ok
-      ? `Se puede leer · ${r.links} enlaces${r.found?.length ? ` · ya tiene: ${esc(r.found.join(', '))}` : ''}`
+      ? `Se puede leer${r.via === 'wp' ? ' (por su buscador de WordPress)' : ` · ${r.links} enlaces`}${r.found?.length ? ` · ya tiene: ${esc(r.found.join(', '))}` : ''}`
       : `No se puede: ${esc(r.why)}`;
     return `<div class="row"><div>${esc(siteName(u))}<small class="${r && !r.testing ? (r.ok ? 'ok' : 'bad') : ''}">${status}</small></div>
       <button class="btn ghost" data-site-del="${i}" aria-label="Quitar ${esc(siteName(u))}">Quitar</button></div>`;

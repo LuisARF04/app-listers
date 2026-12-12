@@ -64,9 +64,32 @@ export function siteUrls(site, query) {
   return { home, search: `${u.origin}/?s=${q}` };
 }
 
+// Sitios WordPress que cargan la lista con JavaScript (la página llega vacía): su API de búsqueda sí trae los títulos.
+export function wpSearchUrl(site, query) {
+  const { home } = siteUrls(site, '');
+  return `${new URL(home).origin}/wp-json/wp/v2/search?search=${encodeURIComponent(query ?? '')}&per_page=30`;
+}
+// La respuesta de la API convertida en enlaces, para buscar en ella igual que en una página.
+export function wpToHtml(text) {
+  let list;
+  try { list = JSON.parse(text); } catch { return ''; }
+  if (!Array.isArray(list)) return '';
+  const q = (v) => String(v ?? '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  return list.filter((x) => x?.url && x?.title).map((x) => `<a href="${q(x.url)}">${q(x.title)}</a>`).join('');
+}
+
 export const siteName = (site) => {
   try { return new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).hostname.replace(/^www\./, ''); } catch { return site; }
 };
+
+async function wpPage(site, query, fetcher) {
+  try {
+    const r = await fetcher(wpSearchUrl(site, query), { headers: { Accept: 'application/json' } });
+    if (!r.ok) return null;
+    const html = wpToHtml(await r.text());
+    return html || null;
+  } catch { return null; }
+}
 
 // Para Ajustes → Probar: abre la portada y dice si se puede leer y cuántos enlaces tiene.
 export async function testSite(site, fetcher = fetch) {
@@ -77,7 +100,10 @@ export async function testSite(site, fetcher = fetch) {
     const html = await r.text();
     if (isBlocked(html)) return { site, ok: false, why: 'pide verificar que eres humano' };
     const n = links(html, home).length;
-    return n ? { site, ok: true, links: n, html } : { site, ok: false, why: 'la página no tiene enlaces que leer' };
+    if (n) return { site, ok: true, links: n, html };
+    const wp = await wpPage(site, 'a', fetcher);
+    if (wp) return { site, ok: true, links: links(wp, home).length, html: wp, via: 'wp' };
+    return { site, ok: false, why: 'la página no tiene enlaces que leer (se carga con JavaScript)' };
   } catch {
     return { site, ok: false, why: 'no abre desde tu conexión' };
   }
@@ -97,8 +123,19 @@ export async function searchSites(sites, item, fetcher = fetch, onUpdate = () =>
     let res;
     try {
       const { home, search } = siteUrls(site, item.title);
-      let hit = findOnPage(await read(home), home, item);
-      if (!hit) hit = findOnPage(await read(search), search, item);
+      let readable = false;
+      const look = async (url) => {
+        const html = await read(url);
+        if (links(html, url).length) readable = true;
+        return findOnPage(html, url, item);
+      };
+      let hit = await look(home);
+      if (!hit) hit = await look(search).catch((e) => { if (!readable) throw e; return null; });
+      if (!hit) {
+        const wp = await wpPage(site, item.title, fetcher);
+        if (wp) { readable = true; hit = findOnPage(wp, home, item); }
+      }
+      if (!hit && !readable) throw Object.assign(new Error(), { why: 'la página no tiene enlaces que leer' });
       res = hit ? { site, status: 'found', ...hit } : { site, status: 'none' };
     } catch (e) {
       res = { site, status: 'error', why: e.why ?? 'no abre desde tu conexión' };

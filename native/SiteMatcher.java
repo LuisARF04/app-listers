@@ -135,6 +135,25 @@ public final class SiteMatcher {
         return new String[] { home, origin + "/?s=" + q };
     }
 
+    /** Búsqueda de la API de WordPress, para sitios que cargan la lista con JavaScript. */
+    public static String wpSearch(String site, String query) {
+        String home = urls(site, "")[0];
+        String q;
+        try { q = URLEncoder.encode(query == null ? "" : query, "UTF-8").replace("+", "%20"); } catch (Exception e) { q = ""; }
+        URI u = URI.create(home);
+        return u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/wp-json/wp/v2/search?search=" + q + "&per_page=30";
+    }
+
+    /** ¿La página tiene enlaces que leer? */
+    public static boolean readable(String html, String base) { return !links(html, base).isEmpty(); }
+
+    /** Lista {título, dirección} de la API convertida en enlaces, para buscar igual que en una página. */
+    public static String toHtml(List<String[]> items) {
+        StringBuilder sb = new StringBuilder();
+        for (String[] x : items) sb.append("<a href=\"").append(x[1].replace("\"", "&quot;")).append("\">").append(x[0].replace("<", "&lt;")).append("</a>");
+        return sb.toString();
+    }
+
     public static String name(String site) {
         try { return URI.create(site.matches("(?i)^https?://.*") ? site : "https://" + site).getHost().replaceFirst("^www\\.", ""); } catch (Exception e) { return site; }
     }
