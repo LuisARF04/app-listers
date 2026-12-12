@@ -1,28 +1,170 @@
 {
-  "pages": {
-    "latino": {
-      "base": "https://www.latinomegahd.net/",
-      "html": "<div class=\"home\"><a href=\"https://www.latinomegahd.net/category/estrenos/\">Estrenos</a><article><a href=\"https://www.latinomegahd.net/clayface-2026-latino/\" title=\"Clayface (2026) Latino\"><img src=\"x.jpg\"></a><h2><a href=\"https://www.latinomegahd.net/clayface-2026-latino/\">Clayface (2026) Latino</a></h2></article><article><a href=\"/avengers-doomsday-2026-latino/\"><span>Avengers: Doomsday (2026) Latino</span></a></article><article><a href=\"/avengers-endgame-2019-latino/\">Avengers: Endgame (2019) Latino</a></article><a href=\"/tulsa-king-serie-temporada-1-4-2022-2026-latino/\">Tulsa King (Serie) Temporada 1-4 (2022-2026) Latino</a><a href=\"/rocky-1976-latino/\">Rocky (1976) Latino</a><a href=\"/?s=avengers+doomsday\">Avengers Doomsday 2026</a><a href=\"/la-odisea-2026-latino/\">La Odisea (2026) Latino</a></div>"
-    },
-    "mkv": {
-      "base": "https://pelismkvhd.com/",
-      "html": "<h2 class=\"entry-title\"><a href=\"/2026/12/viene-y-va-2026-web-dl-1080p-hd-mkv-espanol-latino/\" rel=\"bookmark\">VIENE Y VA (2026) WEB-DL 1080P</a></h2><h2><a href=\"/2026/12/el-asesinato-de-jonbenet-ramsey-2026-temporada-1-web-dl-1080p/\">EL ASESINATO DE JONBEN&Eacute;T RAMSEY (2026) TEMPORADA 1</a></h2><h2><a href=\"/2026/11/maxton-hall-temporada-2-web-dl-1080p-latino/\">MAXTON HALL &#8211; TEMPORADA 2 WEB-DL 1080P</a></h2>"
-    },
-    "cf": {
-      "base": "https://x.org/",
-      "html": "<html><head><title>Just a moment...</title></head><body><div id=\"challenge-platform\"></div></body></html>"
-    }
+ "pages": {
+  "latino": {
+   "base": "https://www.latinomegahd.net/",
+   "html": "<div class=\"home\"><a href=\"https://www.latinomegahd.net/category/estrenos/\">Estrenos</a><article><a href=\"https://www.latinomegahd.net/clayface-2026-latino/\" title=\"Clayface (2026) Latino\"><img src=\"x.jpg\"></a><h2><a href=\"https://www.latinomegahd.net/clayface-2026-latino/\">Clayface (2026) Latino</a></h2></article><article><a href=\"/avengers-doomsday-2026-latino/\"><span>Avengers: Doomsday (2026) Latino</span></a></article><article><a href=\"/avengers-endgame-2019-latino/\">Avengers: Endgame (2019) Latino</a></article><a href=\"/tulsa-king-serie-temporada-1-4-2022-2026-latino/\">Tulsa King (Serie) Temporada 1-4 (2022-2026) Latino</a><a href=\"/rocky-1976-latino/\">Rocky (1976) Latino</a><a href=\"/?s=avengers+doomsday\">Avengers Doomsday 2026</a><a href=\"/la-odisea-2026-latino/\">La Odisea (2026) Latino</a></div>"
   },
-  "cases": [
-    { "page": "latino", "item": { "title": "Avengers: Doomsday", "alt": [], "year": 2026, "kind": "movie" }, "url": "https://www.latinomegahd.net/avengers-doomsday-2026-latino/" },
-    { "page": "latino", "item": { "title": "Avengers: Doomsday", "alt": [], "year": 2027, "kind": "movie" }, "url": null },
-    { "page": "latino", "item": { "title": "Avengers", "alt": [], "year": 2012, "kind": "movie" }, "url": null },
-    { "page": "latino", "item": { "title": "Clayface", "alt": [], "year": 2026, "kind": "movie" }, "url": "https://www.latinomegahd.net/clayface-2026-latino/" },
-    { "page": "latino", "item": { "title": "The Odyssey", "alt": ["La Odisea"], "year": 2026, "kind": "movie" }, "url": "https://www.latinomegahd.net/la-odisea-2026-latino/" },
-    { "page": "latino", "item": { "title": "Tulsa King", "alt": [], "year": 2022, "kind": "series" }, "url": "https://www.latinomegahd.net/tulsa-king-serie-temporada-1-4-2022-2026-latino/" },
-    { "page": "latino", "item": { "title": "King", "alt": [], "year": null, "kind": "series" }, "url": null },
-    { "page": "mkv", "item": { "title": "Viene y va", "alt": [], "year": 2026, "kind": "movie" }, "url": "https://pelismkvhd.com/2026/12/viene-y-va-2026-web-dl-1080p-hd-mkv-espanol-latino/" },
-    { "page": "mkv", "item": { "title": "Maxton Hall: The World Between Us", "alt": ["Maxton Hall"], "year": 2024, "kind": "series" }, "url": "https://pelismkvhd.com/2026/11/maxton-hall-temporada-2-web-dl-1080p-latino/" },
-    { "page": "mkv", "item": { "title": "El asesinato de JonBenét Ramsey", "alt": [], "year": 2026, "kind": "series" }, "url": "https://pelismkvhd.com/2026/12/el-asesinato-de-jonbenet-ramsey-2026-temporada-1-web-dl-1080p/" }
-  ]
+  "mkv": {
+   "base": "https://pelismkvhd.com/",
+   "html": "<h2 class=\"entry-title\"><a href=\"/2026/12/viene-y-va-2026-web-dl-1080p-hd-mkv-espanol-latino/\" rel=\"bookmark\">VIENE Y VA (2026) WEB-DL 1080P</a></h2><h2><a href=\"/2026/12/el-asesinato-de-jonbenet-ramsey-2026-temporada-1-web-dl-1080p/\">EL ASESINATO DE JONBEN&Eacute;T RAMSEY (2026) TEMPORADA 1</a></h2><h2><a href=\"/2026/11/maxton-hall-temporada-2-web-dl-1080p-latino/\">MAXTON HALL &#8211; TEMPORADA 2 WEB-DL 1080P</a></h2>"
+  },
+  "cf": {
+   "base": "https://x.org/",
+   "html": "<html><head><title>Just a moment...</title></head><body><div id=\"challenge-platform\"></div></body></html>"
+  },
+  "seasons": {
+   "base": "https://x.com/",
+   "html": "<a href=\"/maxton-hall-temporada-1/\">Maxton Hall Temporada 1</a><a href=\"/maxton-hall-temporada-2/\">Maxton Hall Temporada 2 (2025)</a><a href=\"/b/\">The Bear S03 1080p</a><a href=\"/tk/\">Tulsa King (Serie) Temporada 1-4</a>"
+  }
+ },
+ "cases": [
+  {
+   "page": "latino",
+   "item": {
+    "title": "Avengers: Doomsday",
+    "alt": [],
+    "year": 2026,
+    "kind": "movie"
+   },
+   "url": "https://www.latinomegahd.net/avengers-doomsday-2026-latino/"
+  },
+  {
+   "page": "latino",
+   "item": {
+    "title": "Avengers: Doomsday",
+    "alt": [],
+    "year": 2027,
+    "kind": "movie"
+   },
+   "url": null
+  },
+  {
+   "page": "latino",
+   "item": {
+    "title": "Avengers",
+    "alt": [],
+    "year": 2012,
+    "kind": "movie"
+   },
+   "url": null
+  },
+  {
+   "page": "latino",
+   "item": {
+    "title": "Clayface",
+    "alt": [],
+    "year": 2026,
+    "kind": "movie"
+   },
+   "url": "https://www.latinomegahd.net/clayface-2026-latino/"
+  },
+  {
+   "page": "latino",
+   "item": {
+    "title": "The Odyssey",
+    "alt": [
+     "La Odisea"
+    ],
+    "year": 2026,
+    "kind": "movie"
+   },
+   "url": "https://www.latinomegahd.net/la-odisea-2026-latino/"
+  },
+  {
+   "page": "latino",
+   "item": {
+    "title": "Tulsa King",
+    "alt": [],
+    "year": 2022,
+    "kind": "series"
+   },
+   "url": "https://www.latinomegahd.net/tulsa-king-serie-temporada-1-4-2022-2026-latino/"
+  },
+  {
+   "page": "latino",
+   "item": {
+    "title": "King",
+    "alt": [],
+    "year": null,
+    "kind": "series"
+   },
+   "url": null
+  },
+  {
+   "page": "mkv",
+   "item": {
+    "title": "Viene y va",
+    "alt": [],
+    "year": 2026,
+    "kind": "movie"
+   },
+   "url": "https://pelismkvhd.com/2026/12/viene-y-va-2026-web-dl-1080p-hd-mkv-espanol-latino/"
+  },
+  {
+   "page": "mkv",
+   "item": {
+    "title": "Maxton Hall: The World Between Us",
+    "alt": [
+     "Maxton Hall"
+    ],
+    "year": 2024,
+    "kind": "series"
+   },
+   "url": "https://pelismkvhd.com/2026/11/maxton-hall-temporada-2-web-dl-1080p-latino/"
+  },
+  {
+   "page": "mkv",
+   "item": {
+    "title": "El asesinato de JonBenét Ramsey",
+    "alt": [],
+    "year": 2026,
+    "kind": "series"
+   },
+   "url": "https://pelismkvhd.com/2026/12/el-asesinato-de-jonbenet-ramsey-2026-temporada-1-web-dl-1080p/"
+  },
+  {
+   "page": "seasons",
+   "item": {
+    "title": "Maxton Hall",
+    "alt": [],
+    "year": 2024,
+    "kind": "series",
+    "season": 2
+   },
+   "url": "https://x.com/maxton-hall-temporada-2/"
+  },
+  {
+   "page": "seasons",
+   "item": {
+    "title": "Maxton Hall",
+    "alt": [],
+    "year": 2024,
+    "kind": "series",
+    "season": 3
+   },
+   "url": null
+  },
+  {
+   "page": "seasons",
+   "item": {
+    "title": "The Bear",
+    "alt": [],
+    "year": 2022,
+    "kind": "series",
+    "season": 3
+   },
+   "url": "https://x.com/b/"
+  },
+  {
+   "page": "seasons",
+   "item": {
+    "title": "Tulsa King",
+    "alt": [],
+    "year": 2022,
+    "kind": "series",
+    "season": 3
+   },
+   "url": "https://x.com/tk/"
+  }
+ ]
 }

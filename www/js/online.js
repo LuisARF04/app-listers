@@ -1,5 +1,5 @@
 // Buscador global (en internet) y lista «Por descargar».
-import { req, titleMatches } from './covers.js';
+import { req } from './covers.js';
 
 const q = encodeURIComponent;
 const W = 'https://www.wikidata.org/w/api.php?';
@@ -90,9 +90,11 @@ export async function searchOnline(query, type = 'all', fetcher) {
   return list;
 }
 
-export function wantedFromResult(r, { collection, path = [] }) {
+export function wantedFromResult(r, { collection, path = [], season = false }) {
+  const sn = season && r.season ? r.season : null;
   return {
-    id: `w-${r.key.replace(/[^a-z0-9]+/gi, '-')}`,
+    id: `w-${r.key.replace(/[^a-z0-9]+/gi, '-')}${sn ? `-t${sn}` : ''}`,
+    ...(sn ? { season: sn } : {}),
     title: r.title, alt: r.alt ?? [], year: r.year ?? null,
     kind: r.type === 'anime' ? 'series' : r.type,
     anime: r.type === 'anime',
@@ -109,7 +111,7 @@ export function applyWanted(collections, wanted = []) {
   for (const w of wanted) {
     out[w.collection] ??= { meta: { custom: true }, items: [] };
     out[w.collection].items.push({
-      id: w.id, collection: w.collection, kind: w.kind, title: w.title, year: w.year, years: null,
+      id: w.id, collection: w.collection, kind: w.kind, title: w.season ? `${w.title} – Temporada ${w.season}` : w.title, year: w.year, years: null, wantedSeason: w.season ?? null,
       group: w.path?.[0] ?? null, path: w.path ?? [], version: null, seasons: [], files: 0, bytes: 0, emptyFiles: 0,
       airing: false, media: EMPTY_MEDIA, status: 'wanted', wanted: true,
       poster: w.poster, imdb: w.imdb, anilist: w.anilist, altTitle: w.alt?.[0],
@@ -118,16 +120,38 @@ export function applyWanted(collections, wanted = []) {
   return out;
 }
 
+// ¿Es el mismo título? Sin artículos ni palabras de relleno («The», «El», «de»…): así «The Gallerist» no es «The Drama».
+const FILLER = new Set(['the', 'a', 'an', 'el', 'la', 'los', 'las', 'lo', 'un', 'una', 'de', 'del', 'of', 'and', 'y', 'le', 'les', 'il', 'der', 'die', 'das']);
+const words = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ')
+  .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !FILLER.has(w));
+export function sameTitle(a, b) {
+  const x = words(a), y = words(b);
+  if (!x.length || !y.length) return false;
+  if (x.join('') === y.join('')) return true;
+  if (x.length === 1 || y.length === 1) return false;
+  const B = new Set(y);
+  return x.filter((w) => B.has(w)).length / Math.max(x.length, y.length) >= 0.75;
+}
+const kindGroup = (k) => (k === 'movie' ? 'movie' : k === 'game' ? 'game' : 'series');
+const findSame = (w, items) => items.find((i) => !i.wanted && kindGroup(i.kind) === kindGroup(w.kind)
+  && (!w.year || !i.year || Math.abs(w.year - i.year) <= 1 || (kindGroup(w.kind) === 'series' && w.season))
+  && [w.title, ...(w.alt ?? [])].some((t) => [i.title, i.altTitle].some((n) => n && sameTitle(t, n))));
+const seasonNums = (i) => (i.seasons ?? []).map((x) => x.number ?? 1);
+
+// Temporadas que tienes de esa serie (ordenadas), o null si no la tienes.
+export function ownedSeasons(w, items = []) {
+  const item = findSame({ ...w, season: w.season ?? 1 }, items);
+  return item ? [...new Set(seasonNums(item).length ? seasonNums(item) : [1])].sort((a, b) => a - b) : null;
+}
+
 // Lo que estaba «por descargar» y ya aparece en algún listado (mismo nombre, en español o inglés, y año).
+// Una temporada concreta solo cuenta como tuya si tienes esa temporada.
 export function markOwned(wanted = [], items = []) {
   const owned = [];
   const remaining = [];
-  const group = (k) => (k === 'movie' ? 'movie' : k === 'game' ? 'game' : 'series');
   for (const w of wanted) {
-    // Primero lo barato (tipo y año) y solo después los nombres: así entrar en Estrenos es inmediato.
-    const item = items.find((i) => !i.wanted && group(i.kind) === group(w.kind)
-      && (!w.year || !i.year || Math.abs(w.year - i.year) <= 1)
-      && [w.title, ...(w.alt ?? [])].some((t) => titleMatches({ ...w, title: t }, { title: i.title, alt: [i.altTitle].filter(Boolean) })));
+    let item = findSame(w, items);
+    if (item && w.season && kindGroup(w.kind) === 'series' && !seasonNums(item).includes(w.season)) item = null;
     if (item) owned.push({ wanted: w, item }); else remaining.push(w);
   }
   return { owned, remaining };

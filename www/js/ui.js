@@ -62,7 +62,7 @@ export function bar({ title, back, settings }) {
 }
 
 export const loadButton = (cls = 'btn') => `<label class="${cls}" for="file">Cargar .lst</label>
-  <input id="file" type="file" accept=".lst,.txt,text/plain" multiple hidden>`;
+  <input id="file" type="file" multiple hidden>`;
 
 export function actionSheet(it) {
   return `<div class="sheet" id="action-sheet" role="dialog" aria-label="Opciones de ${esc(it.title)}"><div>
@@ -426,6 +426,7 @@ export function settingsView(o) {
     <div class="group">
       <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
       <a class="row rowlink" href="#/ajustes/listados" id="lists-link"><div>Listados cargados<small>${loadedSummary(collections)}</small></div>${icon('chev')}</a>
+      ${o.hiddenCount ? `<div class="row"><div>Ocultos de Inicio<small>${plural(o.hiddenCount, 'estreno marcado', 'estrenos marcados')} «No me interesa»</small></div><button class="btn ghost" id="restore-hidden">Mostrar</button></div>` : ''}
       ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
     </div>
     <h2 class="sec">Estrenos del mes</h2>
@@ -536,7 +537,7 @@ export function followingView(list, fmt) {
   const rows = list.map((f) => {
     const g = generatedCover(f.title, f.kind);
     const meta = [f.date ? fmt(f.date) : 'Sin fecha todavía', f.kind === 'series' ? 'Serie' : f.kind === 'game' ? 'Juego' : 'Película'].join(' · ');
-    return `<div class="crow est">
+    return `<div class="crow est tap" data-fkey="${esc(f.key)}" role="button" tabindex="0">
       <div class="poster${f.kind === 'game' ? ' sq' : ''}" style="--h:${g.hue}">${f.poster ? `<img src="${esc(f.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>
       <div class="ctext"><b>${esc(f.title)}</b><small>${esc(meta)}</small></div>
       ${heartBtn(f.key, true)}</div>`;
@@ -598,15 +599,22 @@ export function estrenosListHtml(sections, state, fmt, today, followed = new Set
   return body || '<p class="empty">No encontré estrenos para esto este mes.</p>';
 }
 // Ficha rápida de un estreno (hoja que sube desde abajo).
-export function estrenoSheet(x, fmt, following = false) {
+export function estrenoSheet(x, fmt, following = false, o = {}) {
   const g = generatedCover(x.title, x.kind);
+  const have = o.seasons?.length ? `<small class="have">Tienes ${o.seasons.length === 1 ? `la T${o.seasons[0]}` : seasonRange(o.seasons)} · te falta la T${x.season}</small>` : '';
   const meta = [fmt(x.date), x.platformName ?? (x.kind === 'movie' ? 'Cines' : null), estTag(x)].filter(Boolean).join(' · ');
   return `<div class="sheet" id="est-sheet" role="dialog" aria-label="${esc(x.title)}"><div class="estsheet">
-    <div class="esthead">${estPoster(x, g)}<div><strong>${esc(x.title)}</strong>${x.alt?.[0] ? `<small>${esc(x.alt[0])}</small>` : ''}<small>${esc(meta)}</small><small id="est-gen"></small></div></div>
+    <div class="esthead">${estPoster(x, g)}<div><strong>${esc(x.title)}</strong>${x.alt?.[0] ? `<small>${esc(x.alt[0])}</small>` : ''}<small>${esc(meta)}</small>${have}<small id="est-gen"></small></div></div>
     <p class="estsyn" id="est-syn">Cargando sinopsis…</p>
-    <button class="btn" id="est-add">Añadir a Por descargar</button>
+    <button class="btn" id="est-add">${o.seasons?.length ? `Añadir T${x.season} a Por descargar` : 'Añadir a Por descargar'}</button>
     <button class="btn ghost followbtn${following ? ' on' : ''}" id="est-follow">${icon('heart')}<span>${following ? 'Siguiendo' : 'Seguir y avisarme'}</span></button>
+    ${o.hideable ? '<button class="btn ghost" id="est-hide">No me interesa</button>' : ''}
     <button class="btn ghost" data-close>Cerrar</button></div></div>`;
+}
+// «T1–T3» o «T1, T3 y T4».
+function seasonRange(n) {
+  const run = n.every((v, i) => i === 0 || v === n[i - 1] + 1);
+  return run ? `T${n[0]}–T${n[n.length - 1]}` : `${n.slice(0, -1).map((v) => `T${v}`).join(', ')} y T${n[n.length - 1]}`;
 }
 
 export function addWantedSheet(r, cols, defaultKey) {

@@ -36,6 +36,18 @@ export function links(html, base) {
   return out;
 }
 
+// Temporadas que nombra un texto: «Temporada 2», «Temporadas 1-4», «Season 3», «S03», «S03E01», «T2».
+export function seasonsIn(text) {
+  const out = new Set();
+  const t = String(text ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (const m of t.matchAll(/(?:temporadas?|season|seasons)\s*(\d{1,2})(?:\s*(?:-|–|a|al|y)\s*(\d{1,2}))?/g)) {
+    const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+    for (let n = a; n <= Math.min(b, a + 30); n++) out.add(n);
+  }
+  for (const m of t.matchAll(/\b[st](\d{1,2})(?:e\d{1,3})?\b/g)) out.add(Number(m[1]));
+  return out;
+}
+
 const SERIES_WORD = /\b(temporadas?|season|series?|s\d{1,2}|t\d{1,2}|capitulos?|episodios?)\b/;
 // ¿Este enlace es ese título? El nombre tiene que ir al principio (del texto, del title o del nombre del enlace),
 // así «King» no es «Tulsa King». Película: además el año. Serie: una marca de serie o temporada, o su año.
@@ -45,6 +57,7 @@ export function matches(text, item, parts = [text]) {
   const starts = parts.map((x) => `${key(x.replace(/^(\s*\[[^\]]*\])+/, ''))} `);
   const named = [item.title, ...(item.alt ?? [])].some((t) => { const kt = key(t); return kt.length >= 2 && starts.some((x) => x.startsWith(`${kt} `)); });
   if (!named) return false;
+  if (item.kind === 'series' && item.season) return seasonsIn(text).has(item.season);
   if (item.kind === 'series') return year || SERIES_WORD.test(k);
   return item.year ? year : !SERIES_WORD.test(k);
 }
@@ -130,7 +143,7 @@ export async function searchSites(sites, item, fetcher = fetch, onUpdate = () =>
         return findOnPage(html, url, item);
       };
       let hit = await look(home);
-      if (!hit) hit = await look(search).catch((e) => { if (!readable) throw e; return null; });
+      if (!hit) hit = await look(search).catch(() => null); // si el buscador falla, queda la API de WordPress
       if (!hit) {
         const wp = await wpPage(site, item.title, fetcher);
         if (wp) { readable = true; hit = findOnPage(wp, home, item); }

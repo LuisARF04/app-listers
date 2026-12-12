@@ -4,7 +4,7 @@ const fx = JSON.parse(readFileSync(new URL('../fixtures/sites.json', import.meta
 const s = (v) => JSON.stringify(v ?? null);
 const cases = fx.cases.map((c) => {
   const p = fx.pages[c.page];
-  return `check(${s(c.item.title + ' en ' + c.page)}, SiteMatcher.find(${s(p.html)}, ${s(p.base)}, new SiteMatcher.Item(${s(c.item.title)}, new String[]{${(c.item.alt ?? []).map(s).join(',')}}, ${c.item.year ?? 0}, ${c.item.kind === 'series'})), ${s(c.url)});`;
+  return `check(${s(c.item.title + ' en ' + c.page)}, SiteMatcher.find(${s(p.html)}, ${s(p.base)}, new SiteMatcher.Item(${s(c.item.title)}, new String[]{${(c.item.alt ?? []).map(s).join(',')}}, ${c.item.year ?? 0}, ${c.item.kind === 'series'}, ${c.item.season ?? 0})), ${s(c.url)});`;
 }).join('\n    ');
 writeFileSync(new URL('./SiteMatcherTest.java', import.meta.url), `package com.applisters.catalogo;
 public class SiteMatcherTest {
@@ -24,7 +24,7 @@ public class SiteMatcherTest {
     eq("wp url", SiteMatcher.wpSearch("https://lamovie.org/", "Avengers: Doomsday"), "https://lamovie.org/wp-json/wp/v2/search?search=Avengers%3A%20Doomsday&per_page=30");
     java.util.List<String[]> wp = new java.util.ArrayList<>();
     wp.add(new String[] { "Avengers: Doomsday (2026) &#8211; Latino", "https://lamovie.org/peliculas/avengers-doomsday-2026/" });
-    check("wp", SiteMatcher.find(SiteMatcher.toHtml(wp), "https://lamovie.org/", new SiteMatcher.Item("Avengers: Doomsday", new String[0], 2026, false)), "https://lamovie.org/peliculas/avengers-doomsday-2026/");
+    check("wp", SiteMatcher.find(SiteMatcher.toHtml(wp), "https://lamovie.org/", new SiteMatcher.Item("Avengers: Doomsday", new String[0], 2026, false, 0)), "https://lamovie.org/peliculas/avengers-doomsday-2026/");
     eq("vacía", String.valueOf(SiteMatcher.readable("<div id=app></div>", "https://lamovie.org/")), "false");
     System.out.println(fail == 0 ? "Java OK" : fail + " fallas");
     System.exit(fail == 0 ? 0 : 1);

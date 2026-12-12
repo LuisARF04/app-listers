@@ -75,3 +75,16 @@ test('sitios: si la portada y la búsqueda vienen vacías, usa la API de WordPre
   assert.equal(t.ok, true);
   assert.equal(t.via, 'wp');
 });
+
+test('sitios: si el buscador normal falla, igual prueba la API de WordPress (lamovie)', async () => {
+  const fetcher = async (u) => (u.includes('/wp-json/') ? page(WP) : u.includes('?s=') ? page('', 403) : page('<div id="app"></div>'));
+  const [r] = await searchSites(['https://lamovie.org/'], { title: 'Avengers: Doomsday', alt: [], year: 2026, kind: 'movie' }, fetcher);
+  assert.equal(r.status, 'found');
+});
+
+test('sitios: una temporada concreta necesita su número', () => {
+  const html = '<a href="/maxton-hall-temporada-1/">Maxton Hall Temporada 1</a><a href="/maxton-hall-temporada-2/">Maxton Hall Temporada 2 (2025)</a>';
+  assert.equal(findOnPage(html, 'https://x.com/', { title: 'Maxton Hall', alt: [], year: 2024, kind: 'series', season: 2 })?.url, 'https://x.com/maxton-hall-temporada-2/');
+  assert.equal(findOnPage(html, 'https://x.com/', { title: 'Maxton Hall', alt: [], year: 2024, kind: 'series', season: 3 }), null);
+  assert.equal(findOnPage('<a href="/b/">The Bear S03 1080p</a>', 'https://x.com/', { title: 'The Bear', alt: [], year: 2022, kind: 'series', season: 3 })?.url, 'https://x.com/b/');
+});

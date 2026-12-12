@@ -305,13 +305,14 @@ public class CheckWorker extends Worker {
         JSONArray a = w.optJSONArray("alt");
         String[] alt = new String[a == null ? 0 : a.length()];
         for (int i = 0; i < alt.length; i++) alt[i] = a.optString(i);
-        return new SiteMatcher.Item(w.optString("title"), alt, w.optInt("year", 0), "series".equals(w.optString("kind")));
+        return new SiteMatcher.Item(w.optString("title"), alt, w.optInt("year", 0), "series".equals(w.optString("kind")), w.optInt("season", 0));
     }
 
     private static boolean report(Context ctx, JSONObject found, String name, JSONObject w, String[] hit) throws Exception {
         if (hit == null) return false;
         String what = "series".equals(w.optString("kind")) ? "La serie " : "";
-        if (notify(ctx, w.optString("title") + " ya está en " + name, what + hit[1] + "\nToca para abrir la página.", hit[0])) {
+        String title = w.optString("title") + (w.optInt("season", 0) > 0 ? " – Temporada " + w.optInt("season") : "");
+        if (notify(ctx, title + " ya está en " + name, what + hit[1] + "\nToca para abrir la página.", hit[0])) {
             found.put(name + "|" + w.optString("id"), hit[0]);
         }
         return true;

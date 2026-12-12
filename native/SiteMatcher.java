@@ -30,8 +30,8 @@ public final class SiteMatcher {
 
     /** Un título de la lista: nombre, otros nombres, año (0 si no se sabe) y si es serie. */
     public static final class Item {
-        final String title; final String[] alt; final int year; final boolean series;
-        public Item(String title, String[] alt, int year, boolean series) { this.title = title; this.alt = alt == null ? new String[0] : alt; this.year = year; this.series = series; }
+        final String title; final String[] alt; final int year; final boolean series; final int season;
+        public Item(String title, String[] alt, int year, boolean series, int season) { this.title = title; this.alt = alt == null ? new String[0] : alt; this.year = year; this.series = series; this.season = season; }
     }
 
     public static String key(String t) {
@@ -108,9 +108,26 @@ public final class SiteMatcher {
             if (named) break;
         }
         if (!named) return false;
+        if (item.series && item.season > 0) return seasonsIn(text).contains(item.season);
         boolean seriesWord = SERIES_WORD.matcher(k).find();
         if (item.series) return year || seriesWord;
         return item.year > 0 ? year : !seriesWord;
+    }
+
+    private static final Pattern SEASON_WORD = Pattern.compile("(?:temporadas?|season|seasons)\\s*(\\d{1,2})(?:\\s*(?:-|–|a|al|y)\\s*(\\d{1,2}))?");
+    private static final Pattern SEASON_CODE = Pattern.compile("\\b[st](\\d{1,2})(?:e\\d{1,3})?\\b");
+    /** Temporadas que nombra un texto: «Temporada 2», «Temporadas 1-4», «Season 3», «S03», «S03E01», «T2». */
+    static java.util.Set<Integer> seasonsIn(String text) {
+        java.util.Set<Integer> out = new java.util.HashSet<>();
+        String t = Normalizer.normalize(text == null ? "" : text, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+        Matcher m = SEASON_WORD.matcher(t);
+        while (m.find()) {
+            int a = Integer.parseInt(m.group(1)), b = m.group(2) != null ? Integer.parseInt(m.group(2)) : a;
+            for (int n = a; n <= Math.min(b, a + 30); n++) out.add(n);
+        }
+        Matcher c = SEASON_CODE.matcher(t);
+        while (c.find()) out.add(Integer.parseInt(c.group(1)));
+        return out;
     }
 
     /** Devuelve {dirección, texto} del primer enlace que es ese título, o null. */
