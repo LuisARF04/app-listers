@@ -98,3 +98,21 @@ test('«Movie N» en IMDb: si ese año hay dos películas de la franquicia, no a
   const r = await findCoverUrl(movie('Detective Conan Movie 26: El Submarino de Hierro Negro', 2023, ['Sagas', 'Detective Conan']), f);
   assert.equal(r, null);
 });
+
+test('película con título en español: si nada cuadra por nombre, vale el primero de IMDb con el mismo año', async () => {
+  _resetLocalCache();
+  const f = fake((u) => (u.includes('media-imdb.com/suggestion/x/')
+    ? res({ d: [{ id: 'tt9', l: 'Ballerina', y: 2025, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/bal._V1_.jpg' } }] })
+    : res({}, 404)));
+  const r = await findCoverUrl(movie('Bailarina: Del universo de John Wick', 2025, ['Peliculas']), f);
+  assert.match(r?.url ?? '', /bal\._V1_/);
+  assert.equal(r?.source, 'imdb-year');
+});
+
+test('IMDb por año: si el primero es de otro año, no adivina', async () => {
+  _resetLocalCache();
+  const f = fake((u) => (u.includes('media-imdb.com/suggestion/x/')
+    ? res({ d: [{ id: 'tt9', l: 'Otra cosa', y: 2019, qid: 'movie', i: { imageUrl: 'https://m.media-amazon.com/images/M/x._V1_.jpg' } }] })
+    : res({}, 404)));
+  assert.equal(await findCoverUrl(movie('Bailarina', 2025, ['Peliculas']), f), null);
+});

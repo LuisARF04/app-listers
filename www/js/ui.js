@@ -358,7 +358,7 @@ export function iconGridHtml(slugs) {
 
 export const SOURCE_LABELS = {
   anilist: 'AniList', kitsu: 'Kitsu', tvmaze: 'TVMaze',
-  wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', 'imdb-num': 'IMDb (por año)', wikidata: 'Wikidata (logos)', puente: 'Wikidata → IMDb', 'puente-es': 'Wikipedia (es) → IMDb', switch: 'Nintendo (iconos)', eshop: 'eShop Nintendo', iconos: 'Iconos (jsDelivr)', ecured: 'EcuRed',
+  wikipedia: 'Wikipedia', 'wikipedia-es': 'Wikipedia (es)', shikimori: 'Shikimori', imdb: 'IMDb', 'imdb-num': 'IMDb (saga)', 'imdb-year': 'IMDb (por año)', wikidata: 'Wikidata (logos)', puente: 'Wikidata → IMDb', 'puente-es': 'Wikipedia (es) → IMDb', switch: 'Nintendo (iconos)', eshop: 'eShop Nintendo', iconos: 'Iconos (jsDelivr)', ecured: 'EcuRed',
 };
 
 export function sourcesResultHtml(list) {
@@ -408,49 +408,68 @@ export function sitesView(sites, results = {}) {
     <p class="foot"><button class="btn ghost" id="sites-test">Probar sitios</button> <button class="btn ghost" id="sites-now">Revisar ahora</button></p></main>`;
 }
 
-export function settingsView(o) {
+// Ajustes (opción B): una sola página con cuatro grupos y la actualización al final; lo largo va en su propia pantalla.
+const THEME_NAMES = { auto: 'Automático', light: 'Claro', dark: 'Oscuro' };
+const chevRow = (href, id, label, sub) => `<a class="row rowlink" href="${href}" id="${id}"><div>${label}<small>${sub}</small></div>${icon('chev')}</a>`;
+export function settingsView(o, page = '') {
   const { theme, collections, progress, coverCounts, version, health, removedCount = 0 } = o;
   const covers = coverCounts
     ? `${fmtN(coverCounts.con)} de ${fmtN(coverCounts.total)} con carátula${progress && progress.done < progress.total ? ' · buscando…' : ''}`
     : 'Calculando…';
-  return `${bar({ title: 'Ajustes', back: '#/' })}<main>
-    <h2 class="sec">Apariencia</h2>
-    <div class="group">
+  const platNames = (o.platformsAll ?? []).filter((p) => (o.platforms ?? []).includes(p.key)).map((p) => p.name);
+  if (page === 'apariencia') {
+    return `${bar({ title: 'Apariencia', back: '#/ajustes' })}<main><div class="group">
       <div class="row col"><div>Tema<small>Automático sigue el modo del teléfono</small></div>
-        <div class="seg" role="radiogroup" aria-label="Tema">${[['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([v, l]) =>
+        <div class="seg" role="radiogroup" aria-label="Tema">${Object.entries(THEME_NAMES).map(([v, l]) =>
           `<button role="radio" aria-checked="${theme === v}" class="${theme === v ? 'on' : ''}" data-theme-opt="${v}">${l}</button>`).join('')}</div></div>
       <div class="row"><div>Liquid Glass<small>Barras y bloques de cristal, fondo negro o blanco. Gasta algo más de batería</small></div>
         <button class="switch${o.glass ? ' on' : ''}" role="switch" aria-checked="${!!o.glass}" id="glass-toggle" aria-label="Liquid Glass"></button></div>
-    </div>
-    <h2 class="sec">Catálogo</h2>
-    <div class="group">
-      <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
-      <a class="row rowlink" href="#/ajustes/listados" id="lists-link"><div>Listados cargados<small>${loadedSummary(collections)}</small></div>${icon('chev')}</a>
-      ${o.hiddenCount ? `<div class="row"><div>Ocultos de Inicio<small>${plural(o.hiddenCount, 'estreno marcado', 'estrenos marcados')} «No me interesa»</small></div><button class="btn ghost" id="restore-hidden">Mostrar</button></div>` : ''}
-      ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
-    </div>
-    <h2 class="sec">Estrenos del mes</h2>
-    <div class="group"><div class="row col"><div>Plataformas<small>Elige de cuáles quieres ver sus estrenos.</small></div>
-      <div class="filters plats">${(o.platformsAll ?? []).map((p) => `<button class="chip${(o.platforms ?? []).includes(p.key) ? ' on' : ''}" data-plat="${p.key}" aria-pressed="${(o.platforms ?? []).includes(p.key)}">${esc(p.name)}</button>`).join('')}</div></div></div>
-    <h2 class="sec">Sitios de descarga</h2>
-    <div class="group">
-      <a class="row rowlink" href="#/ajustes/sitios" id="sites-link"><div>Avisar cuando suban algo<small>${plural((o.sites ?? []).length, 'sitio', 'sitios')} · revisa cada hora tu lista Por descargar</small></div>${icon('chev')}</a>
-    </div>
-    <h2 class="sec">Carátulas</h2>
-    <div class="group">
-      <div class="row"><div>Estado<small id="cover-progress">${covers}</small></div>
+    </div></main>`;
+  }
+  if (page === 'plataformas') {
+    return `${bar({ title: 'Plataformas', back: '#/ajustes' })}<main>
+      <p class="foot">Elige de cuáles quieres ver sus estrenos en Inicio y en Estrenos.</p>
+      <div class="group"><div class="row col"><div class="filters plats">${(o.platformsAll ?? []).map((p) => `<button class="chip${(o.platforms ?? []).includes(p.key) ? ' on' : ''}" data-plat="${p.key}" aria-pressed="${(o.platforms ?? []).includes(p.key)}">${esc(p.name)}</button>`).join('')}</div></div></div></main>`;
+  }
+  if (page === 'datos') {
+    return `${bar({ title: 'Carátulas y fichas', back: '#/ajustes' })}<main><div class="group">
+      <div class="row"><div>Carátulas<small id="cover-progress">${covers}</small></div>
         <a class="btn ghost" href="#/ajustes/caratulas" id="covers-link">Ver cuáles</a></div>
       <div class="row"><div>Fichas<small id="det-progress">Calculando…</small></div></div>
       <div class="row col"><div>Fuentes<small>Comprueba qué servicios responden desde tu conexión.</small>
         <div id="sources-result" class="srcs">${healthHtml(health)}</div></div>
         <button class="btn ghost" id="sources-test">Probar conexión</button></div>
-    </div>
-    <h2 class="sec">Copia de seguridad</h2>
-    <div class="group">
+    </div></main>`;
+  }
+  if (page === 'copia') {
+    return `${bar({ title: 'Copia de seguridad', back: '#/ajustes' })}<main><div class="group">
       <div class="row"><div>Guardar copia<small>Vistos, favoritos, tema y carátulas que elegiste tú</small></div>
         <button class="btn ghost" id="backup-export">Exportar</button></div>
       <div class="row"><div>Restaurar copia<small>Abre un archivo de copia de Stash (o de Lister)</small></div>
-        <label class="btn ghost" for="backup-file">Importar</label><input id="backup-file" type="file" accept=".json,application/json" hidden></div>
+        <label class="btn ghost" for="backup-file">Importar</label><input id="backup-file" type="file" hidden></div>
+    </div></main>`;
+  }
+  return `${bar({ title: 'Ajustes', back: '#/' })}<main>
+    <h2 class="sec">Tus listados</h2>
+    <div class="group">
+      <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
+      ${chevRow('#/ajustes/listados', 'lists-link', 'Listados cargados', loadedSummary(collections))}
+      ${o.hiddenCount ? `<div class="row"><div>Ocultos de Inicio<small>${plural(o.hiddenCount, 'estreno marcado', 'estrenos marcados')} «No me interesa»</small></div><button class="btn ghost" id="restore-hidden">Mostrar</button></div>` : ''}
+      ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
+    </div>
+    <h2 class="sec">Estrenos y avisos</h2>
+    <div class="group">
+      ${chevRow('#/ajustes/plataformas', 'plats-link', 'Plataformas', esc(platNames.join(', ') || 'Ninguna elegida'))}
+      ${chevRow('#/ajustes/sitios', 'sites-link', 'Sitios de descarga', `${plural((o.sites ?? []).length, 'sitio', 'sitios')} · revisa cada hora tu lista Por descargar`)}
+    </div>
+    <h2 class="sec">Carátulas</h2>
+    <div class="group">
+      ${chevRow('#/ajustes/datos', 'data-link', 'Estado y fuentes', `<span id="cover-progress">${covers}</span>`)}
+    </div>
+    <h2 class="sec">Más</h2>
+    <div class="group">
+      ${chevRow('#/ajustes/apariencia', 'look-link', 'Apariencia', `${THEME_NAMES[theme] ?? 'Automático'}${o.glass ? ' · Liquid Glass' : ''}`)}
+      ${chevRow('#/ajustes/copia', 'backup-link', 'Copia de seguridad', 'Guardar o restaurar vistos, favoritos y carátulas')}
     </div>
     <h2 class="sec">Aplicación</h2>
     <div class="group">
@@ -463,6 +482,7 @@ export function updateResultHtml(res) {
   if (res.error === 'sin-conexion') return 'Sin conexión. Inténtalo con internet.';
   if (res.error) return 'No se pudo leer la última versión. Inténtalo más tarde.';
   if (!res.available) return `Ya tienes la última versión (${esc(res.version)}).`;
+  if (res.ready) return `La versión ${esc(res.version)} ya está descargada<br><button class="btn" id="update-install" style="margin-top:8px">Instalar</button>`;
   return `Hay una versión nueva: ${esc(res.version)}<br><button class="btn" id="update-install" style="margin-top:8px">Descargar e instalar</button>`;
 }
 

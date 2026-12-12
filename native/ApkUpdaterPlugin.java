@@ -44,6 +44,7 @@ public class ApkUpdaterPlugin extends Plugin {
     @PluginMethod
     public void download(final PluginCall call) {
         final String url = call.getString("url");
+        final String version = call.getString("version", "");
         if (url == null || url.isEmpty()) {
             call.reject("Falta la dirección de descarga");
             return;
@@ -112,6 +113,10 @@ public class ApkUpdaterPlugin extends Plugin {
                 if (total > 0 && part.length() != total) throw new IOException("La descarga quedó incompleta");
                 if (done.exists() && !done.delete()) throw new IOException("No se pudo reemplazar la descarga anterior");
                 if (!part.renameTo(done)) throw new IOException("No se pudo guardar el archivo");
+                // Qué versión quedó descargada: si se cierra el instalador, la próxima vez solo hay que instalar.
+                try (OutputStream v = new FileOutputStream(new File(dir, "update.version"))) {
+                    v.write(version.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception ignored) { /* sin la marca: se vuelve a descargar */ }
 
                 JSObject res = new JSObject();
                 res.put("bytes", done.length());
@@ -134,6 +139,33 @@ public class ApkUpdaterPlugin extends Plugin {
                 busy = false;
             }
         }).start();
+    }
+
+    /** La actualización ya descargada (versión y tamaño), si hay una completa. */
+    @PluginMethod
+    public void downloaded(PluginCall call) {
+        File dir = updatesDir();
+        File apk = new File(dir, "update.apk"), ver = new File(dir, "update.version");
+        JSObject res = new JSObject();
+        if (apk.exists() && ver.exists()) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(ver)) {
+                byte[] b = new byte[(int) Math.min(ver.length(), 64)];
+                int n = in.read(b);
+                res.put("version", new String(b, 0, Math.max(0, n), java.nio.charset.StandardCharsets.UTF_8).trim());
+                res.put("bytes", apk.length());
+            } catch (Exception ignored) { /* sin datos */ }
+        }
+        call.resolve(res);
+    }
+
+    /** Borra la actualización descargada (por ejemplo, cuando ya está instalada). */
+    @PluginMethod
+    public void clear(PluginCall call) {
+        File dir = updatesDir();
+        new File(dir, "update.apk").delete();
+        new File(dir, "update.version").delete();
+        new File(dir, "update.apk.part").delete();
+        call.resolve();
     }
 
     private boolean allowedToInstall() {

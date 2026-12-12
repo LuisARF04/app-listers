@@ -163,6 +163,17 @@ const SOURCES = {
     if (same.length !== 1) return [];
     return [{ title: item.matchTitle ?? item.title, year: item.year, url: same[0].i.imageUrl.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'imdb' }];
   },
+  // Último recurso con IMDb: el título del listado está en español y no cuadra con el de IMDb, pero la búsqueda
+  // «título año» de IMDb devuelve primero la buena (lo mismo que sale primero al elegir a mano). Vale si es de ese año.
+  async 'imdb-year'(item, fetcher) {
+    if (!item.year || !['movie', 'series'].includes(item.kind)) return [];
+    if ([item.title, item.matchTitle].some((t) => /\b(?:Movie|Pel[ií]cula|Film)\s+\d{1,3}\b/i.test(t ?? ''))) return []; // «Movie N»: eso lo decide imdb-num
+    const j = await req(fetcher, `https://v3.sg.media-imdb.com/suggestion/x/${q(`${item.title} ${item.year}`)}.json`);
+    const want = item.kind === 'movie' ? /^(movie|tvMovie|video)$/ : /^(tvSeries|tvMiniSeries)$/;
+    const first = (j?.d ?? []).find((d) => want.test(d.qid ?? ''));
+    if (!first?.i?.imageUrl || first.y !== item.year) return [];
+    return [{ title: item.matchTitle ?? item.title, year: item.year, url: first.i.imageUrl.replace(/\._V1_.*\.jpg$/, '._V1_QL80_UX500_.jpg'), source: 'imdb' }];
+  },
   async wikidata(item, fetcher) {
     const name = programSearchName(item.title);
     const W = 'https://www.wikidata.org/w/api.php?';
@@ -356,9 +367,10 @@ export const SOURCE_NAMES = Object.keys(SOURCES);
 export function coverTiersFor(item) {
   if (item.kind === 'series') {
     if (item.collection === 'animes') return [['anilist', 'kitsu', 'shikimori'], ['puente', 'puente-es'], ['wikipedia']];
-    return item.collection === 'novelas' ? [['ecured', 'puente', 'puente-es'], ['wikipedia-es', 'tvmaze', 'imdb']] : [['puente', 'puente-es', 'tvmaze', 'imdb'], ['wikipedia-es', 'wikipedia']];
+    const last = item.year ? [['imdb-year']] : [];
+    return item.collection === 'novelas' ? [['ecured', 'puente', 'puente-es'], ['wikipedia-es', 'tvmaze', 'imdb'], ...last] : [['puente', 'puente-es', 'tvmaze', 'imdb'], ['wikipedia-es', 'wikipedia'], ...last];
   }
-  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb', 'imdb-num', 'saga'], ['wikipedia-es', 'wikipedia', 'anilist', 'kitsu']];
+  if (item.kind === 'movie') return [['puente', 'puente-es', 'imdb', 'imdb-num', 'saga'], ['wikipedia-es', 'wikipedia', 'anilist', 'kitsu'], ...(item.year ? [['imdb-year']] : [])];
   if (item.kind === 'game') return [['switch'], ['eshop', 'wikipedia', 'imdb'], ['wikipedia-es']];
   if (item.kind === 'program') return [['iconos', 'sitio'], ['wikidata']];
   return [];
@@ -448,9 +460,13 @@ export async function findCoverUrl(item, fetcher, opts = {}) {
 
 async function findMovieCover(item, fetcher, opts) {
   let answered = false, err = null;
-  for (const imdb of [true, false]) {
-    const skip = (n) => IMDB_SOURCES.has(n) !== imdb || !!opts.skip?.(n);
-    for (const it of attemptsFor(item)) {
+  // 1) IMDb por nombre con todos los títulos; 2) IMDb por año; 3) el resto (AniList, Kitsu, Wikipedia).
+  const passes = [(n) => IMDB_SOURCES.has(n), (n) => n === 'imdb-year', (n) => !IMDB_SOURCES.has(n) && n !== 'imdb-year'];
+  for (const use of passes) {
+    const skip = (n) => !use(n) || !!opts.skip?.(n);
+    const attempts = attemptsFor(item);
+    for (const it of use === passes[1] ? attempts.slice(0, 1) : attempts) { // por año: solo con el título del listado
+      if (!coverSourcesFor(it).some((n) => !skip(n))) continue; // en esta pasada no le toca a ninguna fuente
       try {
         const h = await findCoverUrlFor(it, fetcher, { ...opts, skip });
         answered = true;
@@ -545,6 +561,7 @@ export async function testSources(fetcher) {
     shikimori: { collection: 'animes', kind: 'series', title: 'Naruto' },
     imdb: { collection: 'marvel', kind: 'movie', title: 'Iron Man', year: 2008 },
     'imdb-num': { collection: 'peliculas', kind: 'movie', title: 'Detective Conan Movie 26: El Submarino de Hierro Negro', year: 2023 },
+    'imdb-year': { collection: 'peliculas', kind: 'movie', title: 'Iron Man', year: 2008 },
     puente: { collection: 'peliculas', kind: 'movie', title: 'Los Vengadores', year: 2012 },
     'puente-es': { collection: 'peliculas', kind: 'movie', title: 'El bueno, el feo y el malo', year: 1966 },
     tvmaze: { collection: 'marvel', kind: 'series', title: 'Loki' },

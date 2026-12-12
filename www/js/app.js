@@ -10,7 +10,7 @@ import { createNavStack } from './nav.js';
 import { createDetailsQueue } from './details.js';
 import { searchOnline, wantedFromResult, applyWanted, markOwned, ownedSeasons } from './online.js';
 import { makeImageLoader, shrinkImage } from './images.js';
-import { checkForUpdate } from './update.js';
+import { checkForUpdate, compareVersions } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
 import { refFromCover, fetchDetails } from './details.js';
 import { DEFAULT_SITES, siteName, siteUrls, findOnPage, testSite, searchSites, key as siteKey } from './sites.js';
@@ -744,6 +744,14 @@ async function boot() {
       }
       await store.setFlag('covers-imdb-v1');
     }
+    // covers-imdb-v2: lo que quedó «no encontrada» (películas y series con año) se busca otra vez: ahora IMDb por año.
+    if (!(await store.getFlag('covers-imdb-v2'))) {
+      for (const it of allItems().filter((i) => (i.kind === 'movie' || i.kind === 'series') && i.year && !i.wanted)) {
+        const c = await store.getCover(it.id);
+        if (c?.source === 'none') await store.clearCover(it.id);
+      }
+      await store.setFlag('covers-imdb-v2');
+    }
     if (ctx.staleLists.length) {
       const names = ctx.staleLists.map((k) => COLLECTIONS.find((c) => c.key === k)?.name ?? k).join(', ');
       setTimeout(() => toast(`Vuelve a cargar el .lst de ${names} para aplicar las mejoras`), 800);
@@ -755,7 +763,7 @@ async function boot() {
   route();
   startCovers();
   addEventListener('online', startCovers);
-  setTimeout(() => { refreshReleases(); refreshEpisodes(); syncBackground(); askNotifications(); checkNewVersion(); }, 4000);
+  setTimeout(() => { refreshReleases(); refreshEpisodes(); syncBackground(); askNotifications(); checkNewVersion(); clearOldDownload(); }, 4000);
   addEventListener('online', () => { refreshReleases(); refreshEpisodes(); });
 }
 
@@ -1102,7 +1110,8 @@ function routeInner() {
   } else if (h === '#/ajustes/sitios') {
     paintSites(app);
   } else if (h.startsWith('#/ajustes')) {
-    app.innerHTML = settingsView({ ...ctx, version: ctx.version, health: ctx.health, removedCount: ctx.overrides?.deleted?.length ?? 0, hiddenCount: (ctx.hiddenEst ?? []).length, platformsAll: PLATFORMS });
+    const page = h.split('/')[2] ?? '';
+    app.innerHTML = settingsView({ ...ctx, version: ctx.version, health: ctx.health, removedCount: ctx.overrides?.deleted?.length ?? 0, hiddenCount: (ctx.hiddenEst ?? []).length, platformsAll: PLATFORMS }, page);
     app.querySelector('#restore-hidden')?.addEventListener('click', async () => {
       ctx.hiddenEst = [];
       await store.setMeta('hiddenEst', []);
@@ -1123,7 +1132,7 @@ function routeInner() {
       const el = document.getElementById('cover-progress');
       if (!el) return;
       ctx.coverCounts = { con: rows.filter((r) => r.state === 'descargada' || r.state === 'manual').length, total: rows.length };
-      el.textContent = `${ctx.coverCounts.con} de ${ctx.coverCounts.total} con carátula`;
+      el.textContent = `${ctx.coverCounts.con.toLocaleString("es")} de ${ctx.coverCounts.total.toLocaleString("es")} con carátula`;
     });
     const detItems = allItems().filter((i) => i.kind !== 'tool' && !i.wanted);
     store.countDetails(new Set(detItems.map((i) => i.id))).then((n) => {
@@ -1133,9 +1142,9 @@ function routeInner() {
     app.querySelectorAll('[data-theme-opt]').forEach((b) => {
       b.onclick = async () => { ctx.theme = b.dataset.themeOpt; applyTheme(); await store.setTheme(ctx.theme); route(); };
     });
-    app.querySelector('#backup-export').onclick = exportBackup;
-    app.querySelector('#backup-file').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importBackup(f); };
-    app.querySelector('#update-check').onclick = runUpdateCheck;
+    const exp = app.querySelector('#backup-export'); if (exp) exp.onclick = exportBackup;
+    const bf = app.querySelector('#backup-file'); if (bf) bf.onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importBackup(f); };
+    const uc = app.querySelector('#update-check'); if (uc) uc.onclick = runUpdateCheck;
     app.querySelector('#glass-toggle')?.addEventListener('click', async (e) => {
       const b = e.currentTarget;
       ctx.glass = !ctx.glass;
@@ -1144,8 +1153,8 @@ function routeInner() {
       applyTheme();
       await store.setMeta('glass', ctx.glass);
     });
-    if (ctx.update?.available) runUpdateCheck();
-    app.querySelector('#sources-test').onclick = runSourcesTest;
+    if (ctx.update?.available && uc) runUpdateCheck();
+    const st = app.querySelector('#sources-test'); if (st) st.onclick = runSourcesTest;
   } else {
     const items = allItems();
     const byId = new Map(items.map((i) => [i.id, i]));
@@ -1320,13 +1329,23 @@ async function checkNewVersion() {
   if ((location.hash || '#/') === '#/') redrawItem();
 }
 
+// ¿Esa versión ya se descargó? (se cerró el instalador sin querer): entonces solo falta instalar.
+async function downloadedVersion() {
+  try { return (await apkPlugin()?.downloaded?.())?.version || null; } catch { return null; }
+}
 async function runUpdateCheck() {
   const out = document.getElementById('update-result');
   out.textContent = 'Buscando…';
   const res = await checkForUpdate(ctx.version, fetcher);
+  if (res?.available && (await downloadedVersion()) === res.version) res.ready = true;
   out.innerHTML = updateResultHtml(res);
   const btn = document.getElementById('update-install');
-  if (btn) btn.onclick = () => downloadUpdate(res);
+  if (btn) btn.onclick = () => (res.ready ? installUpdate() : downloadUpdate(res));
+}
+// Al abrir: una descarga vieja (de esta versión o anterior) ya no sirve.
+async function clearOldDownload() {
+  const v = await downloadedVersion();
+  if (v && compareVersions(v, APP_VERSION) <= 0) { try { await apkPlugin().clear(); } catch { /* nada */ } }
 }
 
 async function installUpdate() {
@@ -1357,8 +1376,9 @@ async function downloadUpdate(res) {
     });
   } catch { /* sin barra de progreso */ }
   try {
-    await U.download({ url: res.url });
-    out.textContent = `Versión ${res.version} descargada. Abriendo el instalador…`;
+    await U.download({ url: res.url, version: res.version });
+    out.innerHTML = `Versión ${esc(res.version)} descargada. Si cerraste el instalador, toca Instalar.<br><button class="btn" id="update-install" style="margin-top:8px">Instalar</button>`;
+    document.getElementById('update-install').onclick = () => installUpdate();
     await installUpdate();
   } catch (e) {
     out.innerHTML = `${esc(e?.message ?? 'No se pudo descargar la actualización')}<br><button class="btn" id="update-install" style="margin-top:8px">Reintentar</button>`;
