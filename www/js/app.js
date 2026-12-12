@@ -760,6 +760,8 @@ async function boot() {
   await runMigrations();
   await preloadCovers();
   paintCovers(app);
+  // Inicio elige la portada de cada colección al dibujarse: si se dibujó antes de cargarlas, se repinta.
+  if (!location.hash || location.hash === '#/') route();
   if (await checkOwned()) route();
   startCovers();
   addEventListener('online', startCovers);

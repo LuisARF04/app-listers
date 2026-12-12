@@ -276,6 +276,14 @@ try:
             page.wait_for_selector(".poster.has-img", timeout=15000)
             check(page.locator(".poster.has-img").count() >= 1, "aparece una carátula descargada")
             page.screenshot(path=str(SHOTS / f"{theme}-animes-caratulas.png"))
+            # al abrir la app de nuevo, Inicio ya muestra la portada de las colecciones
+            page.goto(f"http://localhost:{PORT}/index.html#/")
+            page.reload()
+            page.wait_for_selector("[data-tile]")
+            page.wait_for_timeout(700)
+            check(page.locator(".lthumb.has-img").count() >= 1, "Inicio muestra portadas de colecciones al abrir")
+            page.goto(f"http://localhost:{PORT}/index.html#/c/animes")
+            page.wait_for_selector("[data-card]")
             if theme == "dark":
                 page.click("[data-card]:has-text('Detective Conan')")
                 page.click("#cover-change")
