@@ -554,7 +554,7 @@ export function estrenosRowHtml(list, label, href = '#/estrenos') {
     const g = generatedCover(x.title, x.kind);
     const [, m, d] = String(x.date ?? '').split('-').map(Number);
     const badge = x.date ? `<span class="dbadge"><b>${d}</b>${MES3[m - 1]}</span>` : '<span class="dbadge">pronto</span>';
-    return `<a class="card" href="${href}"><span class="poster${x.kind === 'game' ? ' sq' : ''}" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span>
+    return `<a class="card" href="${href}"${x.key ? ` data-ekey="${esc(x.key)}"` : ''}><span class="poster${x.kind === 'game' ? ' sq' : ''}" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span>
       ${badge}${x.where ? `<span class="where">${esc(x.where)}</span>` : ''}</span><h3>${esc(x.title)}</h3></a>`;
   }).join('')}</div>`;
 }

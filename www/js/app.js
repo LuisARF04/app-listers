@@ -777,13 +777,16 @@ function whereByKey(key) {
   }
   return null;
 }
+// Estrenos que se ven en Inicio (Próximos estrenos y Siguiendo): al tocar uno se abre su ficha.
+const homeEst = new Map();
+const rememberEst = (list) => { for (const x of list) if (x.key) homeEst.set(x.key, x); return list; };
 function homeEstrenosHtml() {
   const today = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const films = [0, 1].flatMap((off) => { const e = estrenosOf(off); return e ? [...(e.cinema ?? []).map((x) => ({ ...x, where: 'Cines' })), ...moviesOf(e).map((x) => ({ ...x, where: whereOf(x) }))] : []; })
     .filter((x) => x.date >= today).sort((a, b) => a.date.localeCompare(b.date));
   const withPoster = films.filter((x) => x.poster);
   const list = (withPoster.length >= 6 ? withPoster : films).slice(0, 14);
-  return estrenosRowHtml(list, 'Próximos estrenos');
+  return estrenosRowHtml(rememberEst(list), 'Próximos estrenos');
 }
 
 function episodesHomeHtml(byId) {
@@ -1136,10 +1139,17 @@ function routeInner() {
       intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
       continueHtml: shelfHtml('Seguir viendo', continueWatching(items, ctx.watch).slice(0, 12), viewOpts()),
       favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),
-      followingHtml: estrenosRowHtml(upcomingFollowed(ctx.following).slice(0, 14).map((f) => ({ ...f, where: f.where ?? whereByKey(f.key) })), 'Siguiendo', '#/siguiendo'),
+      followingHtml: estrenosRowHtml(rememberEst(upcomingFollowed(ctx.following).slice(0, 14).map((f) => ({ ...f, where: f.where ?? whereByKey(f.key) }))), 'Siguiendo', '#/siguiendo'),
       episodesHtml: episodesHomeHtml(byId), update: ctx.update?.available ? ctx.update : null,
     });
     ctx.introDone = true;
+    app.querySelector('main')?.addEventListener('click', (e) => {
+      const c = e.target.closest('.card[data-ekey]');
+      const x = c && homeEst.get(c.dataset.ekey);
+      if (!x) return; // el título de la fila sigue llevando a Estrenos / Siguiendo
+      e.preventDefault();
+      openEstrenoSheet(x, () => { const y = scrollY; route(); scrollTo(0, y); });
+    });
     const gq = app.querySelector('#gq'), out = app.querySelector('#home-results'), body = app.querySelector('#home-body');
     gq.addEventListener('input', () => {
       const q = gq.value.trim();
