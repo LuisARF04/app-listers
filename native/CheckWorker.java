@@ -68,6 +68,7 @@ public class CheckWorker extends Worker {
             try { digital = parseDigital(get(DIGITAL)); } catch (Exception ignored) { /* sin la lista */ }
             checkMovies(ctx, state, seen, digital);
             checkFollowing(ctx, state, seen, digital);
+            checkSites(ctx, state, seen);
             prefs.edit().putString("seen", seen.toString()).putLong("lastRun", System.currentTimeMillis()).apply();
             StashWidget.updateAll(ctx);
         } catch (Exception e) {
@@ -249,6 +250,57 @@ public class CheckWorker extends Worker {
         return best;
     }
 
+    // ——— Sitios de descarga: ¿ya subieron algo de «Por descargar»? Un aviso por título y sitio. ———
+    private static final int SEARCHES_PER_SITE = 4;
+    private void checkSites(Context ctx, JSONObject state, JSONObject seen) throws Exception {
+        JSONArray sites = state.optJSONArray("sites"), watch = state.optJSONArray("watch");
+        if (sites == null || watch == null || sites.length() == 0 || watch.length() == 0) return;
+        JSONObject found = seen.optJSONObject("found");
+        if (found == null) { found = new JSONObject(); seen.put("found", found); }
+        int rot = seen.optInt("siteRot", 0);
+        for (int s = 0; s < sites.length(); s++) {
+            String site = sites.optString(s, "").trim();
+            if (site.isEmpty()) continue;
+            String name = SiteMatcher.name(site);
+            List<JSONObject> pending = new ArrayList<>();
+            for (int i = 0; i < watch.length(); i++) {
+                JSONObject w = watch.getJSONObject(i);
+                if (!found.has(name + "|" + w.optString("id"))) pending.add(w);
+            }
+            if (pending.isEmpty()) continue;
+            try {
+                String home = SiteMatcher.urls(site, "")[0];
+                String html = getPage(home);
+                if (SiteMatcher.isBlocked(html)) continue;
+                List<JSONObject> left = new ArrayList<>();
+                for (JSONObject w : pending) if (!report(ctx, found, name, w, SiteMatcher.find(html, home, item(w)))) left.add(w);
+                // El buscador del sitio, por turnos: unos pocos títulos en cada revisión.
+                for (int k = 0; k < Math.min(SEARCHES_PER_SITE, left.size()); k++) {
+                    JSONObject w = left.get((rot + k) % left.size());
+                    String url = SiteMatcher.urls(site, w.optString("title"))[1];
+                    try { report(ctx, found, name, w, SiteMatcher.find(getPage(url), url, item(w))); } catch (Exception ignored) { /* la próxima vez */ }
+                }
+            } catch (Exception ignored) { /* el sitio no abre: la próxima vez */ }
+        }
+        seen.put("siteRot", rot + SEARCHES_PER_SITE);
+    }
+
+    private static SiteMatcher.Item item(JSONObject w) {
+        JSONArray a = w.optJSONArray("alt");
+        String[] alt = new String[a == null ? 0 : a.length()];
+        for (int i = 0; i < alt.length; i++) alt[i] = a.optString(i);
+        return new SiteMatcher.Item(w.optString("title"), alt, w.optInt("year", 0), "series".equals(w.optString("kind")));
+    }
+
+    private static boolean report(Context ctx, JSONObject found, String name, JSONObject w, String[] hit) throws Exception {
+        if (hit == null) return false;
+        String what = "series".equals(w.optString("kind")) ? "La serie " : "";
+        if (notify(ctx, w.optString("title") + " ya está en " + name, what + hit[1] + "\nToca para abrir la página.", hit[0])) {
+            found.put(name + "|" + w.optString("id"), hit[0]);
+        }
+        return true;
+    }
+
     private static boolean contains(JSONArray a, String v) {
         for (int i = 0; i < a.length(); i++) if (v.equals(a.optString(i))) return true;
         return false;
@@ -312,11 +364,19 @@ public class CheckWorker extends Worker {
         try { return Integer.parseInt(p[2]) + " " + MES[Integer.parseInt(p[1]) - 1] + " " + p[0]; } catch (Exception e) { return d; }
     }
 
-    private static String get(String url) throws Exception {
+    private static String get(String url) throws Exception { return get(url, "Stash-Android"); }
+
+    // Los sitios web se abren como un navegador del teléfono (algunos no responden a programas).
+    private static String getPage(String url) throws Exception {
+        return get(url, "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36");
+    }
+
+    private static String get(String url, String agent) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setInstanceFollowRedirects(true);
         c.setConnectTimeout(15000);
         c.setReadTimeout(20000);
-        c.setRequestProperty("User-Agent", "Stash-Android");
+        c.setRequestProperty("User-Agent", agent);
         c.setRequestProperty("Accept", "application/json, text/html");
         try {
             int code = c.getResponseCode();
@@ -334,7 +394,11 @@ public class CheckWorker extends Worker {
 
     /** Muestra una notificación al momento. Devuelve false si no hay permiso o falla. */
     @SuppressLint("MissingPermission")
-    static boolean notify(Context ctx, String title, String body) {
+    static boolean notify(Context ctx, String title, String body) { return notify(ctx, title, body, null); }
+
+    /** Con url, al tocar la notificación se abre esa página en el navegador. */
+    @SuppressLint("MissingPermission")
+    static boolean notify(Context ctx, String title, String body, String url) {
         try {
             if (Build.VERSION.SDK_INT >= 33
                 && ContextCompat.checkSelfPermission(ctx, "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return false;
@@ -344,9 +408,14 @@ public class CheckWorker extends Worker {
                     nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Avisos de Stash", NotificationManager.IMPORTANCE_DEFAULT));
                 }
             }
-            Intent open = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+            Intent open = url != null
+                ? new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                : ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
-            PendingIntent pi = open == null ? null : PendingIntent.getActivity(ctx, 0, open, flags);
+            SharedPreferences prefs = ctx.getSharedPreferences(StashNativePlugin.PREFS, Context.MODE_PRIVATE);
+            int id = prefs.getInt("nextId", 1000) + 1;
+            prefs.edit().putInt("nextId", id > 100000 ? 1000 : id).apply();
+            PendingIntent pi = open == null ? null : PendingIntent.getActivity(ctx, id, open, flags);
             NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL)
                 .setSmallIcon(ctx.getApplicationInfo().icon)
                 .setContentTitle(title)
@@ -354,9 +423,6 @@ public class CheckWorker extends Worker {
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true);
             if (pi != null) b.setContentIntent(pi);
-            SharedPreferences prefs = ctx.getSharedPreferences(StashNativePlugin.PREFS, Context.MODE_PRIVATE);
-            int id = prefs.getInt("nextId", 1000) + 1;
-            prefs.edit().putInt("nextId", id > 100000 ? 1000 : id).apply();
             NotificationManagerCompat.from(ctx).notify(id, b.build());
             return true;
         } catch (Exception e) {

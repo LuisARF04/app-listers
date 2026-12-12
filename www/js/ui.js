@@ -1,4 +1,5 @@
 // Vistas: devuelven HTML (texto). Todo texto de los listados pasa por esc().
+import { siteName } from './sites.js';
 import { generatedCover } from './cover-art.js';
 import { seasonEpisodes } from './details.js';
 
@@ -389,6 +390,24 @@ export function listsView(collections) {
     <p class="foot">${loadButton('btn ghost')}</p></main>`;
 }
 
+// Ajustes → Sitios de descarga: la lista, agregar, quitar y probar desde la conexión del teléfono.
+export function sitesView(sites, results = {}) {
+  const rows = sites.map((u, i) => {
+    const r = results[u];
+    const status = !r ? esc(u) : r.testing ? 'Probando…' : r.ok
+      ? `Se puede leer · ${r.links} enlaces${r.found?.length ? ` · ya tiene: ${esc(r.found.join(', '))}` : ''}`
+      : `No se puede: ${esc(r.why)}`;
+    return `<div class="row"><div>${esc(siteName(u))}<small class="${r && !r.testing ? (r.ok ? 'ok' : 'bad') : ''}">${status}</small></div>
+      <button class="btn ghost" data-site-del="${i}" aria-label="Quitar ${esc(siteName(u))}">Quitar</button></div>`;
+  }).join('');
+  return `${bar({ title: 'Sitios de descarga', back: '#/ajustes' })}<main>
+    <p class="foot">Cada hora, con la app cerrada, Stash mira la portada de estos sitios y busca en ellos lo que tienes en Por descargar. Si un sitio lo sube, te llega un aviso; al tocarlo se abre la página.</p>
+    <div class="group">${rows || '<div class="row"><div>Sin sitios<small>Agrega uno abajo</small></div></div>'}</div>
+    <form class="group" id="site-add"><div class="row col"><label for="site-url">Agregar sitio<small>La dirección del sitio. Si su buscador no es el normal, pon la dirección de una búsqueda con {q} donde va el título.</small></label>
+      <div class="addrow"><input id="site-url" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://sitio.com/" autocomplete="off"><button class="btn" type="submit">Agregar</button></div></div></form>
+    <p class="foot"><button class="btn ghost" id="sites-test">Probar sitios</button> <button class="btn ghost" id="sites-now">Revisar ahora</button></p></main>`;
+}
+
 export function settingsView(o) {
   const { theme, collections, progress, coverCounts, version, health, removedCount = 0 } = o;
   const covers = coverCounts
@@ -412,6 +431,10 @@ export function settingsView(o) {
     <h2 class="sec">Estrenos del mes</h2>
     <div class="group"><div class="row col"><div>Plataformas<small>Elige de cuáles quieres ver sus estrenos.</small></div>
       <div class="filters plats">${(o.platformsAll ?? []).map((p) => `<button class="chip${(o.platforms ?? []).includes(p.key) ? ' on' : ''}" data-plat="${p.key}" aria-pressed="${(o.platforms ?? []).includes(p.key)}">${esc(p.name)}</button>`).join('')}</div></div></div>
+    <h2 class="sec">Sitios de descarga</h2>
+    <div class="group">
+      <a class="row rowlink" href="#/ajustes/sitios" id="sites-link"><div>Avisar cuando suban algo<small>${plural((o.sites ?? []).length, 'sitio', 'sitios')} · revisa cada hora tu lista Por descargar</small></div>${icon('chev')}</a>
+    </div>
     <h2 class="sec">Carátulas</h2>
     <div class="group">
       <div class="row"><div>Estado<small id="cover-progress">${covers}</small></div>

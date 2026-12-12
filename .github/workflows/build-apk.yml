@@ -31,6 +31,11 @@ jobs:
         run: npm install
       - name: Run tests
         run: npm test
+      - name: Java tests (SiteMatcher)
+        run: |
+          node tests/java/gen.mjs
+          mkdir -p /tmp/jt && javac -d /tmp/jt native/SiteMatcher.java tests/java/SiteMatcherTest.java
+          java -cp /tmp/jt com.applisters.catalogo.SiteMatcherTest
       - name: Add Android platform
         run: npx cap add android
       - name: Icon and splash
@@ -44,7 +49,7 @@ jobs:
           set -e
           PKG_DIR=android/app/src/main/java/com/applisters/catalogo
           test -d "$PKG_DIR"
-          cp native/ApkUpdaterPlugin.java native/UpdateFileProvider.java native/MainActivity.java native/StashNativePlugin.java native/CheckWorker.java native/StashWidget.java "$PKG_DIR/"
+          cp native/ApkUpdaterPlugin.java native/UpdateFileProvider.java native/MainActivity.java native/StashNativePlugin.java native/CheckWorker.java native/StashWidget.java native/SiteMatcher.java "$PKG_DIR/"
           mkdir -p android/app/src/main/res/xml
           cp native/update_paths.xml android/app/src/main/res/xml/update_paths.xml
           mkdir -p android/app/src/main/res/layout android/app/src/main/res/drawable android/app/src/main/res/values

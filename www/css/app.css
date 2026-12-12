@@ -399,3 +399,9 @@ html,body{background:var(--bg);overflow-x:clip}
 /* Al pie de la carátula de un estreno: dónde sale */
 .where{position:absolute;left:0;right:0;bottom:0;z-index:3;padding:18px 8px 7px;font-size:11px;font-weight:600;letter-spacing:.01em;color:#fff;text-align:center;
   background:linear-gradient(to top,rgb(0 0 0/.75),transparent);border-radius:0 0 inherit inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Ajustes → Sitios de descarga */
+.addrow{display:flex;gap:8px;margin-top:8px;width:100%}
+.addrow input{flex:1;min-width:0;height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;font-size:16px;outline:0}
+.addrow input:focus{border-color:var(--acc)}
+.row small.ok{color:var(--ok)}.row small.bad{color:var(--bad)}
+#site-add{margin-top:14px}

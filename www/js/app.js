@@ -13,7 +13,8 @@ import { makeImageLoader, shrinkImage } from './images.js';
 import { checkForUpdate } from './update.js';
 import { releaseInfo, fetchDigitalList, releaseText, fmtDate, newEpisodes, sagaMissing, strictKey } from './releases.js';
 import { refFromCover, fetchDetails } from './details.js';
-import { statsView, followingView, listsView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, estrenoSheet, tabbarHtml, TABS } from './ui.js';
+import { DEFAULT_SITES, siteName, siteUrls, findOnPage, testSite } from './sites.js';
+import { statsView, followingView, listsView, sitesView, releaseBoxHtml, episodesBoxHtml, sagaGapsHtml, estrenosView, estrenosListHtml, ESTRENO_TABS, estrenosRowHtml, estrenoSheet, tabbarHtml, TABS } from './ui.js';
 import { PLATFORMS, DEFAULT_PLATFORMS, monthRange, monthlySeries, monthlyFilms, monthlyDigital, monthlyCinemaWiki, monthlyCinemaDvd, cinemaBigOnly, mergeCinema, monthlyPlatformOriginals, monthlySwitchGames, platformName } from './estrenos.js';
 import { imdbPoster, req } from './covers.js';
 import { toggleFollow, followStateForWorker, upcomingFollowed } from './following.js';
@@ -406,6 +407,50 @@ function resultStates(results) {
   }));
 }
 
+// Ajustes → Sitios de descarga.
+let siteResults = {};
+function paintSites(app) {
+  app.innerHTML = sitesView(ctx.sites, siteResults);
+  const save = async (list) => {
+    ctx.sites = list;
+    await store.setMeta('sites', list);
+    syncBackground();
+    paintSites(app);
+  };
+  app.querySelector('#site-add')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = app.querySelector('#site-url').value.trim();
+    if (!v) return;
+    const url = /^https?:\/\//i.test(v) ? v : `https://${v}`;
+    try { new URL(url.replace('{q}', 'x')); } catch { toast('Esa dirección no es válida'); return; }
+    if (ctx.sites.some((s) => siteName(s) === siteName(url))) { toast('Ese sitio ya está'); return; }
+    save([...ctx.sites, url]);
+  });
+  app.querySelectorAll('[data-site-del]').forEach((b) => b.addEventListener('click', () => {
+    const i = Number(b.dataset.siteDel);
+    delete siteResults[ctx.sites[i]];
+    save(ctx.sites.filter((_, k) => k !== i));
+  }));
+  app.querySelector('#sites-test')?.addEventListener('click', async () => {
+    siteResults = Object.fromEntries(ctx.sites.map((s) => [s, { testing: true }]));
+    paintSites(app);
+    const wanted = ctx.wanted ?? [];
+    await Promise.all(ctx.sites.map(async (s) => {
+      const r = await testSite(s);
+      if (r.ok) r.found = wanted.filter((w) => findOnPage(r.html, siteUrls(s, '').home, w)).map((w) => w.title);
+      delete r.html;
+      siteResults[s] = r;
+      if (location.hash === '#/ajustes/sitios') paintSites(app);
+    }));
+  });
+  app.querySelector('#sites-now')?.addEventListener('click', async () => {
+    const N = nativePlugin();
+    if (!N) { toast('Solo funciona en la app del teléfono'); return; }
+    syncBackground();
+    setTimeout(async () => { try { await N.checkNow(); toast('Revisando… si algo salió, te llega el aviso'); } catch { toast('No se pudo revisar'); } }, 1800);
+  });
+}
+
 // Avisos con la app cerrada: código nativo propio (tareas periódicas de Android). Se le pasa lo que tiene que vigilar.
 const nativePlugin = () => window.Capacitor?.Plugins?.StashNative ?? null;
 let syncTimer = null;
@@ -424,7 +469,10 @@ function syncBackground() {
     });
     const following = followStateForWorker(ctx.following);
     const upcoming = upcomingFollowed(ctx.following).slice(0, 8).map((f) => ({ title: f.title, date: f.date, kind: f.kind }));
-    try { await N.sync({ state: JSON.stringify({ version: APP_VERSION, series, movies, following, upcoming }) }); } catch { /* sin código nativo (navegador) */ }
+    // Sitios de descarga: se vigila todo lo de «Por descargar» (películas y series).
+    const watch = (ctx.wanted ?? []).map((w) => ({ id: w.id, title: w.title, alt: w.alt ?? [], year: w.year ?? 0, kind: w.kind }));
+    const sites = ctx.sites ?? [];
+    try { await N.sync({ state: JSON.stringify({ version: APP_VERSION, series, movies, following, upcoming, sites, watch }) }); } catch { /* sin código nativo (navegador) */ }
   }, 1500);
 }
 
@@ -585,6 +633,7 @@ async function boot() {
   ctx.episodes = await store.getMeta('episodes', {});
   ctx.sagaGaps = await store.getMeta('sagaGaps', {});
   ctx.platforms = await store.getMeta('platforms', DEFAULT_PLATFORMS);
+  ctx.sites = await store.getMeta('sites', DEFAULT_SITES);
   ctx.estrenosMonths = await store.getMeta('estrenosMonths', {});
   ctx.following = await store.getMeta('following', []);
   navigator.storage?.persist?.().catch(() => {});
@@ -990,6 +1039,8 @@ function routeInner() {
     return;
   } else if (h === '#/ajustes/listados') {
     app.innerHTML = listsView(ctx.collections);
+  } else if (h === '#/ajustes/sitios') {
+    paintSites(app);
   } else if (h.startsWith('#/ajustes')) {
     app.innerHTML = settingsView({ ...ctx, version: ctx.version, health: ctx.health, removedCount: ctx.overrides?.deleted?.length ?? 0, platformsAll: PLATFORMS });
     app.querySelector('.plats')?.addEventListener('click', async (e) => {

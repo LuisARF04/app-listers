@@ -1,0 +1,28 @@
+// Genera SiteMatcherTest.java con los mismos casos que tests/sites.test.js.
+import { readFileSync, writeFileSync } from 'node:fs';
+const fx = JSON.parse(readFileSync(new URL('../fixtures/sites.json', import.meta.url)));
+const s = (v) => JSON.stringify(v ?? null);
+const cases = fx.cases.map((c) => {
+  const p = fx.pages[c.page];
+  return `check(${s(c.item.title + ' en ' + c.page)}, SiteMatcher.find(${s(p.html)}, ${s(p.base)}, new SiteMatcher.Item(${s(c.item.title)}, new String[]{${(c.item.alt ?? []).map(s).join(',')}}, ${c.item.year ?? 0}, ${c.item.kind === 'series'})), ${s(c.url)});`;
+}).join('\n    ');
+writeFileSync(new URL('./SiteMatcherTest.java', import.meta.url), `package com.applisters.catalogo;
+public class SiteMatcherTest {
+  static int fail = 0;
+  static void check(String name, String[] got, String want) {
+    String g = got == null ? null : got[0];
+    boolean ok = want == null ? g == null : want.equals(g);
+    if (!ok) { fail++; System.out.println("FALLA " + name + ": " + g + " (esperado " + want + ")"); }
+  }
+  static void eq(String name, String got, String want) { if (!want.equals(got)) { fail++; System.out.println("FALLA " + name + ": " + got); } }
+  public static void main(String[] a) {
+    ${cases}
+    eq("cloudflare", String.valueOf(SiteMatcher.isBlocked(${s(fx.pages.cf.html)})), "true");
+    eq("urls", String.join("|", SiteMatcher.urls("latinomegahd.net", "Avengers: Doomsday")), "https://latinomegahd.net/|https://latinomegahd.net/?s=Avengers%3A%20Doomsday");
+    eq("urls q", String.join("|", SiteMatcher.urls("https://x.com/buscar/{q}", "La Odisea")), "https://x.com/|https://x.com/buscar/La%20Odisea");
+    eq("name", SiteMatcher.name("https://www.descargatepelis.com/"), "descargatepelis.com");
+    System.out.println(fail == 0 ? "Java OK" : fail + " fallas");
+    System.exit(fail == 0 ? 0 : 1);
+  }
+}
+`);
