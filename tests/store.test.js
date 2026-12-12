@@ -111,3 +111,19 @@ test('guarda el texto original del listado para poder reconstruirlo', async () =
   await s.setRaw('dc', 'TXT');
   assert.equal(await s.getRaw('dc'), 'TXT');
 });
+
+test('store: loadAll y loadAllCovers leen todo de una vez (entries por prefijo)', async () => {
+  const { memoryAdapter, createStore } = await import('../www/js/store.js');
+  const kv = memoryAdapter();
+  let gets = 0;
+  const counted = { ...kv, get: (k) => { gets++; return kv.get(k); } };
+  const s = createStore(counted);
+  await s.saveCollection('marvel', [{ id: 'a' }], { n: 1 });
+  await kv.set('cover:a', { blob: 1, source: 'imdb' });
+  await kv.set('cover:b', { blob: 2, source: 'none' });
+  await kv.set('meta:x', 1);
+  gets = 0;
+  assert.deepEqual(Object.keys(await s.loadAll()), ['marvel']);
+  assert.deepEqual(Object.keys(await s.loadAllCovers()).sort(), ['a', 'b']);
+  assert.equal(gets, 0, 'sin un get por clave');
+});

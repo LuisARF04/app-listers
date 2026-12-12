@@ -410,6 +410,32 @@ export function sitesView(sites, results = {}) {
 // Ajustes (opción B): una sola página, la actualización primero y después cuatro grupos; lo largo va en su propia pantalla.
 const THEME_NAMES = { auto: 'Automático', light: 'Claro', dark: 'Oscuro' };
 const chevRow = (href, id, label, sub) => `<a class="row rowlink" href="${href}" id="${id}"><div>${label}<small>${sub}</small></div>${icon('chev')}</a>`;
+// Ajustes → Ocultos de Inicio: cada estreno marcado «No me interesa», para volver a mostrarlo.
+export function hiddenView(list, fmt) {
+  const rows = list.map((x) => {
+    const g = generatedCover(x.title, x.kind ?? 'movie');
+    return `<div class="crow est"><div class="poster" style="--h:${g.hue}">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<span class="init">${esc(g.initials)}</span></div>
+      <div class="ctext"><b>${esc(x.title)}</b><small>${x.date ? esc(fmt(x.date)) : 'Estreno'}</small></div>
+      <button class="btn ghost" data-unhide="${esc(x.key)}">Mostrar</button></div>`;
+  }).join('');
+  return `${bar({ title: 'Ocultos de Inicio', back: '#/ajustes' })}<main>
+    <p class="foot">No salen en Próximos estrenos de Inicio; en Estrenos sí.</p>
+    ${rows || '<p class="empty">No hay estrenos ocultos.</p>'}
+    ${list.length > 1 ? '<p class="foot"><button class="btn ghost" id="unhide-all">Mostrar todos</button></p>' : ''}</main>`;
+}
+// Ajustes → Títulos eliminados: los quitados de la app, para restaurarlos uno a uno o todos.
+export function removedView(list) {
+  const body = !list ? '<p class="empty">Cargando…</p>' : list.map(({ id, item, col }) => {
+    const title = item?.title ?? id.split(':')[1] ?? id;
+    const g = generatedCover(title, item?.kind ?? 'movie');
+    return `<div class="crow est"><div class="poster" data-cover="${esc(id)}" style="--h:${g.hue}"><span class="art"></span><span class="init">${esc(g.initials)}</span></div>
+      <div class="ctext"><b>${esc(title)}</b><small>${esc([col, item?.year].filter(Boolean).join(' · ') || 'Ya no está en el listado')}</small></div>
+      <button class="btn ghost" data-restore="${esc(id)}">Restaurar</button></div>`;
+  }).join('') || '<p class="empty">No hay títulos eliminados.</p>';
+  return `${bar({ title: 'Títulos eliminados', back: '#/ajustes' })}<main>${body}
+    ${list && list.length > 1 ? '<p class="foot"><button class="btn ghost" id="restore-all">Restaurar todos</button></p>' : ''}</main>`;
+}
+
 // Plataformas que se pueden añadir (las que no tienes), filtradas por lo que escribes.
 export function platformAddHtml(all, mine, query = '') {
   const plain = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
@@ -473,8 +499,8 @@ export function settingsView(o, page = '') {
     <div class="group">
       <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
       ${chevRow('#/ajustes/listados', 'lists-link', 'Listados cargados', loadedSummary(collections))}
-      ${o.hiddenCount ? `<div class="row"><div>Ocultos de Inicio<small>${plural(o.hiddenCount, 'estreno marcado', 'estrenos marcados')} «No me interesa»</small></div><button class="btn ghost" id="restore-hidden">Mostrar</button></div>` : ''}
-      ${removedCount ? `<div class="row"><div>Títulos eliminados<small>${plural(removedCount, 'título quitado', 'títulos quitados')} de la app</small></div><button class="btn ghost" id="restore-removed">Restaurar</button></div>` : ''}
+      ${o.hiddenCount ? chevRow('#/ajustes/ocultos', 'hidden-link', 'Ocultos de Inicio', `${plural(o.hiddenCount, 'estreno marcado', 'estrenos marcados')} «No me interesa»`) : ''}
+      ${removedCount ? chevRow('#/ajustes/eliminados', 'removed-link', 'Títulos eliminados', `${plural(removedCount, 'título quitado', 'títulos quitados')} de la app`) : ''}
     </div>
     <h2 class="sec">Estrenos y avisos</h2>
     <div class="group">

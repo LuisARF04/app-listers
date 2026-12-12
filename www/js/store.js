@@ -7,6 +7,7 @@ export function memoryAdapter() {
     async set(k, v) { m.set(k, v); },
     async del(k) { m.delete(k); },
     async keys() { return [...m.keys()]; },
+    async entries(prefix) { return [...m.entries()].filter(([k]) => k.startsWith(prefix)); },
   };
 }
 
@@ -35,10 +36,27 @@ export function idbAdapter(dbName = 'app-listers') {
     set: (k, v) => run('readwrite', (s) => s.put(v, k)).then(() => {}),
     del: (k) => run('readwrite', (s) => s.delete(k)).then(() => {}),
     keys: () => run('readonly', (s) => s.getAllKeys()),
+    // Todas las claves que empiezan por prefix y sus valores, en una sola lectura (mucho más rápido al abrir).
+    entries: async (prefix) => {
+      dbp ??= open();
+      const db = await dbp;
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('kv', 'readonly');
+        const st = tx.objectStore('kv');
+        const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+        const kr = st.getAllKeys(range), vr = st.getAll(range);
+        tx.oncomplete = () => resolve(kr.result.map((k, i) => [k, vr.result[i]]));
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+    },
   };
 }
 
 export function createStore(kv) {
+  // Lectura por prefijo en bloque; con un KV sin entries(), clave por clave.
+  const entries = async (prefix) => (kv.entries ? kv.entries(prefix)
+    : Promise.all((await kv.keys()).filter((k) => k.startsWith(prefix)).map(async (k) => [k, await kv.get(k)])));
   return {
     async saveCollection(key, items, meta) {
       await kv.set(`col:${key}`, { items, meta });
@@ -48,10 +66,7 @@ export function createStore(kv) {
     },
     async loadAll() {
       const out = {};
-      for (const k of await kv.keys()) {
-        if (!k.startsWith('col:')) continue;
-        out[k.slice(4)] = await kv.get(k);
-      }
+      for (const [k, v] of await entries('col:')) out[k.slice(4)] = v;
       return out;
     },
     async setCover(id, cover) {
@@ -65,9 +80,7 @@ export function createStore(kv) {
     },
     async loadAllCovers() {
       const out = {};
-      for (const k of await kv.keys()) {
-        if (k.startsWith('cover:')) out[k.slice(6)] = await kv.get(k);
-      }
+      for (const [k, v] of await entries('cover:')) out[k.slice(6)] = v;
       return out;
     },
     async clearAutoCovers() {
