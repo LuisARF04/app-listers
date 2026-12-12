@@ -409,3 +409,8 @@ html,body{background:var(--bg);overflow-x:clip}
 .sitebox b{font-weight:500}
 .sitego{color:var(--acc);font-weight:600;text-decoration:none;min-height:32px;display:inline-flex;align-items:center}
 .sheet .sitebox{margin:12px 0 4px}
+/* Ficha de un estreno: la portada se ve entera, con su forma (antes la foto salía recortada) */
+.estsheet .esthead .poster{aspect-ratio:auto;display:block}
+.estsheet .esthead .poster:not(:has(img)){aspect-ratio:2/3;display:grid}
+.estsheet .esthead .poster img{display:block;width:100%;height:auto;max-height:180px;object-fit:contain}
+.estsheet .esthead .poster img+.init{display:none}
