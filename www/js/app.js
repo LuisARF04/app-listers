@@ -1,7 +1,7 @@
 import { parseLst, decodeBytes } from './parser.js';
 import { buildCatalogFromTexts, partKey, CATALOG_VERSION, searchItems, collectionFromFilename } from './catalog.js';
 import { createStore, idbAdapter } from './store.js';
-import { esc, plural, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, sourcesResultHtml } from './ui.js';
+import { platformAddHtml, esc, plural, COLLECTIONS, setCustomCollections, homeView, collectionView, foldersView, actionSheet, moveSheet, confirmSheet, iconGridHtml, searchView, onlineResultsHtml, addWantedSheet, folderOptions, wantedView, itemView, settingsView, gridHtml, shelfHtml, pendingView, chooserSheet, coverSheet, coversView, sourcesResultHtml } from './ui.js';
 import { applyOverrides, folderPaths, folderLevel, sortItems, filterItems, pendingItems, progressOf, toggleSeen, toggleSeason, continueWatching, resolveTheme, searchAll } from './library.js';
 import { importLst, saveParts } from './importer.js';
 import { programSearchName, searchTitles, createCoverQueue, searchCandidates, coverSourceFor, coverState, createThrottledFetcher, testSources, IMDB_SOURCES } from './covers.js';
@@ -1119,15 +1119,24 @@ function routeInner() {
       toast('Los estrenos ocultos vuelven a salir en Inicio');
       route();
     });
-    app.querySelector('.plats')?.addEventListener('click', async (e) => {
-      const b = e.target.closest('[data-plat]');
-      if (!b) return;
-      const k = b.dataset.plat;
-      ctx.platforms = ctx.platforms.includes(k) ? ctx.platforms.filter((x) => x !== k) : [...ctx.platforms, k];
-      await store.setMeta('platforms', ctx.platforms);
-      b.classList.toggle('on', ctx.platforms.includes(k));
-      b.setAttribute('aria-pressed', String(ctx.platforms.includes(k)));
-    });
+    // Ajustes → Plataformas: una debajo de otra, quitar, y buscar para añadir.
+    const pq = app.querySelector('#plat-q');
+    if (pq) {
+      const fill = () => { app.querySelector('#plat-add').innerHTML = platformAddHtml(PLATFORMS, ctx.platforms, pq.value); };
+      const save = async (list, msg) => {
+        ctx.platforms = list;
+        await store.setMeta('platforms', list);
+        toast(msg);
+        const y = scrollY; route(); scrollTo(0, y);
+      };
+      pq.addEventListener('input', fill);
+      fill();
+      app.querySelector('main').addEventListener('click', (e) => {
+        const add = e.target.closest('[data-plat-add]'), del = e.target.closest('[data-plat-del]');
+        if (add) save([...ctx.platforms, add.dataset.platAdd], `${platformName(add.dataset.platAdd)} añadida`);
+        if (del) save(ctx.platforms.filter((k) => k !== del.dataset.platDel), `${platformName(del.dataset.platDel)} quitada`);
+      });
+    }
     app.querySelector('#restore-removed')?.addEventListener('click', async () => { await saveOverrides((o) => { o.deleted = []; }); toast('Títulos restaurados'); });
     coverRows().then((rows) => {
       const el = document.getElementById('cover-progress');

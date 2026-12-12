@@ -410,6 +410,14 @@ export function sitesView(sites, results = {}) {
 // Ajustes (opción B): una sola página, la actualización primero y después cuatro grupos; lo largo va en su propia pantalla.
 const THEME_NAMES = { auto: 'Automático', light: 'Claro', dark: 'Oscuro' };
 const chevRow = (href, id, label, sub) => `<a class="row rowlink" href="${href}" id="${id}"><div>${label}<small>${sub}</small></div>${icon('chev')}</a>`;
+// Plataformas que se pueden añadir (las que no tienes), filtradas por lo que escribes.
+export function platformAddHtml(all, mine, query = '') {
+  const plain = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const q = plain(query);
+  const list = all.filter((p) => !mine.includes(p.key) && (!q || [p.name, ...p.names].some((n) => plain(n).includes(q))));
+  return list.map((p) => `<div class="row"><div>${esc(p.name)}</div><button class="btn ghost" data-plat-add="${p.key}" aria-label="Añadir ${esc(p.name)}">Añadir</button></div>`).join('')
+    || `<div class="row"><div>${q ? 'No hay ninguna con ese nombre' : 'Ya tienes todas'}<small>${q ? 'Prueba con otro nombre' : ''}</small></div></div>`;
+}
 export function settingsView(o, page = '') {
   const { theme, collections, progress, coverCounts, version, health, removedCount = 0 } = o;
   const covers = coverCounts
@@ -426,9 +434,16 @@ export function settingsView(o, page = '') {
     </div></main>`;
   }
   if (page === 'plataformas') {
+    const all = o.platformsAll ?? [];
+    const mine = (o.platforms ?? []).map((k) => all.find((p) => p.key === k)).filter(Boolean);
     return `${bar({ title: 'Plataformas', back: '#/ajustes' })}<main>
-      <p class="foot">Elige de cuáles quieres ver sus estrenos en Inicio y en Estrenos.</p>
-      <div class="group"><div class="row col"><div class="filters plats">${(o.platformsAll ?? []).map((p) => `<button class="chip${(o.platforms ?? []).includes(p.key) ? ' on' : ''}" data-plat="${p.key}" aria-pressed="${(o.platforms ?? []).includes(p.key)}">${esc(p.name)}</button>`).join('')}</div></div></div></main>`;
+      <p class="foot">Sus estrenos salen en Inicio y en Estrenos.</p>
+      <h2 class="sec">Tus plataformas <span class="count">${mine.length}</span></h2>
+      <div class="group" id="plat-mine">${mine.map((p) => `<div class="row"><div>${esc(p.name)}</div><button class="btn ghost" data-plat-del="${p.key}" aria-label="Quitar ${esc(p.name)}">Quitar</button></div>`).join('')
+        || '<div class="row"><div>Ninguna todavía<small>Busca abajo y añade las que uses</small></div></div>'}</div>
+      <h2 class="sec">Añadir</h2>
+      <div class="search gsearch platsearch">${icon('search')}<input id="plat-q" type="search" autocomplete="off" placeholder="Buscar plataforma" aria-label="Buscar plataforma" value="${esc(o.platQuery ?? '')}"></div>
+      <div class="group" id="plat-add"></div></main>`;
   }
   if (page === 'datos') {
     return `${bar({ title: 'Carátulas y fichas', back: '#/ajustes' })}<main><div class="group">

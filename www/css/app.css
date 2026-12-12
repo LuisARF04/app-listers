@@ -425,3 +425,8 @@ html,body{background:var(--bg);overflow-x:clip}
 #update-check.go{background:var(--acc);color:var(--on-acc)}
 #update-check.prog{background:linear-gradient(90deg,color-mix(in srgb,var(--acc) 55%,transparent) var(--p),var(--raise) var(--p));color:var(--fg)}
 #update-check[aria-busy=true]{cursor:default}
+/* Ajustes → Plataformas */
+.platsearch{padding:0 0 10px;background:none}
+/* La barra de abajo queda quieta: sin el estirón de Android al llegar arriba o abajo */
+html,body{overscroll-behavior:none}
+#tabbar{transform:translateZ(0)}

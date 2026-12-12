@@ -17,6 +17,21 @@ export const PLATFORMS = [
   { key: 'vix', name: 'ViX', names: ['vix', 'vix+'], wd: ['ViX'] },
   { key: 'movistar', name: 'Movistar Plus+', names: ['movistar plus+', 'movistar+', 'movistar plus'], wd: ['Movistar Plus+'] },
   { key: 'mubi', name: 'MUBI', names: ['mubi'], wd: ['Mubi', 'MUBI'] },
+  { key: 'starz', name: 'Starz', names: ['starz'], wd: ['Starz'] },
+  { key: 'amc', name: 'AMC+', names: ['amc+', 'amc plus', 'amc'], wd: ['AMC+'] },
+  { key: 'shudder', name: 'Shudder', names: ['shudder'], wd: ['Shudder'] },
+  { key: 'discovery', name: 'Discovery+', names: ['discovery+', 'discovery plus'], wd: ['Discovery+'] },
+  { key: 'britbox', name: 'BritBox', names: ['britbox'], wd: ['BritBox'] },
+  { key: 'acorn', name: 'Acorn TV', names: ['acorn tv'], wd: ['Acorn TV'] },
+  { key: 'viki', name: 'Rakuten Viki', names: ['viki', 'rakuten viki'], wd: ['Rakuten Viki', 'Viki'] },
+  { key: 'hidive', name: 'HIDIVE', names: ['hidive'], wd: ['HIDIVE'] },
+  { key: 'tubi', name: 'Tubi', names: ['tubi'], wd: ['Tubi'] },
+  { key: 'pluto', name: 'Pluto TV', names: ['pluto tv'], wd: ['Pluto TV'] },
+  { key: 'atres', name: 'Atresplayer', names: ['atresplayer', 'atresplayer premium'], wd: ['Atresplayer'] },
+  { key: 'filmin', name: 'Filmin', names: ['filmin'], wd: ['Filmin'] },
+  { key: 'skyshowtime', name: 'SkyShowtime', names: ['skyshowtime'], wd: ['SkyShowtime'] },
+  { key: 'globoplay', name: 'Globoplay', names: ['globoplay'], wd: ['Globoplay'] },
+  { key: 'youtube', name: 'YouTube Premium', names: ['youtube premium', 'youtube'], wd: ['YouTube Premium'] },
 ];
 // Solo inglés, español y anime japonés (lo que interesa en Latinoamérica); fuera galas, deportes y noticias.
 const LANGS_OK = /^(english|spanish)$/i;
