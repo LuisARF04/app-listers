@@ -291,12 +291,26 @@ public class CheckWorker extends Worker {
         seen.put("siteRot", rot + SEARCHES_PER_SITE);
     }
 
-    private static String wpSearch(String site, String q) throws Exception {
-        JSONArray a = new JSONArray(getPage(SiteMatcher.wpSearch(site, q)));
+    // Sitios que cargan todo con JavaScript: la API de WordPress y, si no, la del estilo de lamovie.
+    private static String wpSearch(String site, String q) {
         List<String[]> items = new ArrayList<>();
-        for (int i = 0; i < a.length(); i++) {
-            JSONObject o = a.optJSONObject(i);
-            if (o != null && o.has("url") && o.has("title")) items.add(new String[] { o.optString("title"), o.optString("url") });
+        try {
+            JSONArray a = new JSONArray(getPage(SiteMatcher.wpSearch(site, q)));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o != null && o.has("url") && o.has("title")) items.add(new String[] { o.optString("title"), o.optString("url") });
+            }
+        } catch (Exception ignored) { /* sin la API de WordPress */ }
+        if (items.isEmpty()) {
+            try {
+                JSONArray posts = new JSONObject(getPage(SiteMatcher.apiSearch(site, q))).getJSONObject("data").getJSONArray("posts");
+                String origin = SiteMatcher.urls(site, "")[0].replaceAll("/+$", "");
+                for (int i = 0; i < posts.length(); i++) {
+                    JSONObject o = posts.optJSONObject(i);
+                    String path = o == null ? null : SiteMatcher.apiPath(o.optString("type"), o.optString("slug"));
+                    if (path != null) items.add(new String[] { o.optString("title") + " " + o.optString("original_title"), origin + path });
+                }
+            } catch (Exception ignored) { /* tampoco esa */ }
         }
         return SiteMatcher.toHtml(items);
     }

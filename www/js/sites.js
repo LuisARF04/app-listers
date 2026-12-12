@@ -91,17 +91,38 @@ export function wpToHtml(text) {
   return list.filter((x) => x?.url && x?.title).map((x) => `<a href="${q(x.url)}">${q(x.title)}</a>`).join('');
 }
 
+// Otra API de búsqueda que usan algunos sitios (como lamovie.org): /wp-api/v1/search, con la ficha en
+// /peliculas/, /series/ o /animes/ según el tipo.
+export function apiSearchUrl(site, query) {
+  const { home } = siteUrls(site, '');
+  return `${new URL(home).origin}/wp-api/v1/search?filter=%7B%7D&postType=any&q=${encodeURIComponent(query ?? '')}&postsPerPage=26`;
+}
+const API_PATHS = { movies: 'peliculas', movie: 'peliculas', tvshows: 'series', series: 'series', animes: 'animes', anime: 'animes' };
+export function apiToHtml(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return ''; }
+  const posts = j?.data?.posts;
+  if (!Array.isArray(posts)) return '';
+  const q = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  return posts.filter((p) => p?.slug && p?.title && API_PATHS[p.type])
+    .map((p) => `<a href="/${API_PATHS[p.type]}/${q(p.slug)}/" title="${q(p.original_title)}">${q(p.title)}</a>`).join('');
+}
+
 export const siteName = (site) => {
   try { return new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).hostname.replace(/^www\./, ''); } catch { return site; }
 };
 
+// Sitios que cargan todo con JavaScript: primero la API de WordPress y, si no, la del estilo de lamovie.
 async function wpPage(site, query, fetcher) {
-  try {
-    const r = await fetcher(wpSearchUrl(site, query), { headers: { Accept: 'application/json' } });
-    if (!r.ok) return null;
-    const html = wpToHtml(await r.text());
-    return html || null;
-  } catch { return null; }
+  for (const [url, conv] of [[wpSearchUrl(site, query), wpToHtml], [apiSearchUrl(site, query), apiToHtml]]) {
+    try {
+      const r = await fetcher(url, { headers: { Accept: 'application/json' } });
+      if (!r.ok) continue;
+      const html = conv(await r.text());
+      if (html) return html;
+    } catch { /* la siguiente */ }
+  }
+  return null;
 }
 
 // Para Ajustes → Probar: abre la portada y dice si se puede leer y cuántos enlaces tiene.

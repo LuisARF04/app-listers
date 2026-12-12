@@ -161,6 +161,21 @@ public final class SiteMatcher {
         return u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/wp-json/wp/v2/search?search=" + q + "&per_page=30";
     }
 
+    /** API de búsqueda del estilo de lamovie.org (/wp-api/v1/search). */
+    public static String apiSearch(String site, String query) {
+        String home = urls(site, "")[0];
+        String q;
+        try { q = URLEncoder.encode(query == null ? "" : query, "UTF-8").replace("+", "%20"); } catch (Exception e) { q = ""; }
+        URI u = URI.create(home);
+        return u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/wp-api/v1/search?filter=%7B%7D&postType=any&q=" + q + "&postsPerPage=26";
+    }
+
+    /** Ruta de la ficha según el tipo que da esa API (movies → /peliculas/, tvshows → /series/, animes → /animes/). */
+    public static String apiPath(String type, String slug) {
+        String dir = "movies".equals(type) || "movie".equals(type) ? "peliculas" : "tvshows".equals(type) || "series".equals(type) ? "series" : "animes".equals(type) || "anime".equals(type) ? "animes" : null;
+        return dir == null || slug == null || slug.isEmpty() ? null : "/" + dir + "/" + slug + "/";
+    }
+
     /** ¿La página tiene enlaces que leer? */
     public static boolean readable(String html, String base) { return !links(html, base).isEmpty(); }
 

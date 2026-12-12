@@ -30,6 +30,11 @@ public class SiteMatcherTest {
     java.util.List<String[]> wp = new java.util.ArrayList<>();
     wp.add(new String[] { "Avengers: Doomsday (2026) &#8211; Latino", "https://lamovie.org/peliculas/avengers-doomsday-2026/" });
     check("wp", SiteMatcher.find(SiteMatcher.toHtml(wp), "https://lamovie.org/", new SiteMatcher.Item("Avengers: Doomsday", new String[0], 2026, false, 0)), "https://lamovie.org/peliculas/avengers-doomsday-2026/");
+    eq("api url", SiteMatcher.apiSearch("https://lamovie.org/", "Avengers"), "https://lamovie.org/wp-api/v1/search?filter=%7B%7D&postType=any&q=Avengers&postsPerPage=26");
+    eq("api path", SiteMatcher.apiPath("tvshows", "maxton-hall-2024"), "/series/maxton-hall-2024/");
+    java.util.List<String[]> api = new java.util.ArrayList<>();
+    api.add(new String[] { "Avengers: Infinity War (2018) Avengers: Infinity War", "https://lamovie.org" + SiteMatcher.apiPath("movies", "avengers-infinity-war-2018") });
+    check("api", SiteMatcher.find(SiteMatcher.toHtml(api), "https://lamovie.org/", new SiteMatcher.Item("Avengers: Infinity War", new String[0], 2018, false, 0)), "https://lamovie.org/peliculas/avengers-infinity-war-2018/");
     eq("vacía", String.valueOf(SiteMatcher.readable("<div id=app></div>", "https://lamovie.org/")), "false");
     System.out.println(fail == 0 ? "Java OK" : fail + " fallas");
     System.exit(fail == 0 ? 0 : 1);

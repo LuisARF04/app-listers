@@ -88,3 +88,26 @@ test('sitios: una temporada concreta necesita su número', () => {
   assert.equal(findOnPage(html, 'https://x.com/', { title: 'Maxton Hall', alt: [], year: 2024, kind: 'series', season: 3 }), null);
   assert.equal(findOnPage('<a href="/b/">The Bear S03 1080p</a>', 'https://x.com/', { title: 'The Bear', alt: [], year: 2022, kind: 'series', season: 3 })?.url, 'https://x.com/b/');
 });
+
+import { apiToHtml } from '../www/js/sites.js';
+const LAMOVIE = JSON.stringify({ error: false, data: { posts: [
+  { title: 'Avengers: Infinity War (2018)', original_title: 'Avengers: Infinity War', slug: 'avengers-infinity-war-2018', type: 'movies' },
+  { title: 'Maxton Hall: Un mundo entre nosotros (2024)', original_title: 'Maxton Hall - Die Welt Zwischen Uns', slug: 'maxton-hall-un-mundo-entre-nosotros-2024', type: 'tvshows' },
+  { title: 'Naruto (2002)', original_title: 'ナルト', slug: 'naruto-2002', type: 'animes' },
+] } });
+
+test('sitios tipo lamovie: su API de búsqueda (/wp-api/v1/search) convertida en enlaces', () => {
+  const html = apiToHtml(LAMOVIE);
+  assert.equal(findOnPage(html, 'https://lamovie.org/', { title: 'Avengers: Infinity War', alt: [], year: 2018, kind: 'movie' })?.url, 'https://lamovie.org/peliculas/avengers-infinity-war-2018/');
+  assert.equal(findOnPage(html, 'https://lamovie.org/', { title: 'Maxton Hall', alt: [], year: 2024, kind: 'series' })?.url, 'https://lamovie.org/series/maxton-hall-un-mundo-entre-nosotros-2024/');
+  assert.equal(findOnPage(html, 'https://lamovie.org/', { title: 'Naruto', alt: [], year: 2002, kind: 'series' })?.url, 'https://lamovie.org/animes/naruto-2002/');
+  assert.equal(apiToHtml('{"data":{}}'), '');
+});
+
+test('sitios: si no hay WordPress normal, prueba la API tipo lamovie', async () => {
+  const fetcher = async (u) => (u.includes('/wp-api/v1/search') ? page(LAMOVIE) : u.includes('/wp-json/') ? page('', 404) : page('<div id="root"></div>'));
+  const [r] = await searchSites(['https://lamovie.org/'], { title: 'Avengers: Infinity War', alt: [], year: 2018, kind: 'movie' }, fetcher);
+  assert.equal(r.url, 'https://lamovie.org/peliculas/avengers-infinity-war-2018/');
+  const t = await testSite('https://lamovie.org/', fetcher);
+  assert.equal(t.ok, true);
+});
