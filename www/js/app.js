@@ -1176,7 +1176,6 @@ function routeInner() {
       intro: !ctx.introDone, news: ctx.news, pendingCount: pendingItems(items.filter((i) => !i.wanted)).length, wantedCount: (ctx.wanted ?? []).length,
       continueHtml: shelfHtml('Seguir viendo', continueWatching(items, ctx.watch).slice(0, 12), viewOpts()),
       favsHtml: shelfHtml('Favoritos', ctx.favs.map((id) => byId.get(id)).filter(Boolean), viewOpts()),
-      followingHtml: estrenosRowHtml(rememberEst(upcomingFollowed(ctx.following).slice(0, 14).map((f) => ({ ...f, where: f.where ?? whereByKey(f.key) }))), 'Siguiendo', '#/siguiendo'),
       episodesHtml: episodesHomeHtml(byId), update: ctx.update?.available ? ctx.update : null,
     });
     ctx.introDone = true;

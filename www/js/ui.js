@@ -115,7 +115,7 @@ export function homeView(collections, o = {}) {
       n.added.length ? `${plural(n.added.length, 'título nuevo', 'títulos nuevos')}: ${n.added.slice(0, 4).map((x) => esc(x.title)).join(', ')}${n.added.length > 4 ? '…' : ''}` : '',
       n.grown.length ? `nuevos episodios en ${n.grown.slice(0, 4).map((x) => `${esc(x.title)} (+${x.episodes})`).join(', ')}${n.grown.length > 4 ? '…' : ''}` : '',
     ].filter(Boolean).join(' · ')}</small></div>`).join('')}</div>` : '';
-  return `<header class="hometitle"><h1>Stash</h1><p>${fmtN(titles)} títulos · ${fmtBytes(bytes)}</p></header>
+  return `<header class="hometitle"><h1>Stash</h1><p>${fmtN(titles)} títulos · ${fmtBytes(bytes)}</p><a class="icon-btn gearbtn" href="#/ajustes" id="gear" aria-label="Ajustes">${icon('gear')}</a></header>
     <main class="${o.intro ? 'intro' : ''}">
     <div class="search gsearch">${icon('search')}<input id="gq" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar en tu catálogo" aria-label="Buscar en todas las colecciones" value="${esc(o.query ?? '')}"></div>
     <div id="home-results" hidden></div>
@@ -124,7 +124,6 @@ export function homeView(collections, o = {}) {
     ${newsHtml}
     ${o.episodesHtml ?? ''}
     <div id="home-estrenos">${o.estrenosHtml ?? ''}</div>
-    ${o.followingHtml ?? ''}
     ${o.continueHtml ?? ''}${o.favsHtml ?? ''}
     <h2 class="sec">Colecciones</h2>
     <nav class="clist">${rows}</nav>
@@ -408,7 +407,7 @@ export function sitesView(sites, results = {}) {
     <p class="foot"><button class="btn ghost" id="sites-test">Probar sitios</button> <button class="btn ghost" id="sites-now">Revisar ahora</button></p></main>`;
 }
 
-// Ajustes (opción B): una sola página con cuatro grupos y la actualización al final; lo largo va en su propia pantalla.
+// Ajustes (opción B): una sola página, la actualización primero y después cuatro grupos; lo largo va en su propia pantalla.
 const THEME_NAMES = { auto: 'Automático', light: 'Claro', dark: 'Oscuro' };
 const chevRow = (href, id, label, sub) => `<a class="row rowlink" href="${href}" id="${id}"><div>${label}<small>${sub}</small></div>${icon('chev')}</a>`;
 export function settingsView(o, page = '') {
@@ -450,6 +449,11 @@ export function settingsView(o, page = '') {
     </div></main>`;
   }
   return `${bar({ title: 'Ajustes', back: '#/' })}<main>
+    <h2 class="sec">Aplicación</h2>
+    <div class="group">
+      <div class="row"><div>Versión ${version ? esc(version) : ''}<small id="update-result">Busca si hay una versión nueva</small></div>
+        <button class="btn ghost" id="update-check">Buscar</button></div>
+    </div>
     <h2 class="sec">Tus listados</h2>
     <div class="group">
       <div class="row"><div>Cargar listado<small>Abre un .lst nuevo para actualizar una colección</small></div>${loadButton()}</div>
@@ -471,11 +475,7 @@ export function settingsView(o, page = '') {
       ${chevRow('#/ajustes/apariencia', 'look-link', 'Apariencia', `${THEME_NAMES[theme] ?? 'Automático'}${o.glass ? ' · Liquid Glass' : ''}`)}
       ${chevRow('#/ajustes/copia', 'backup-link', 'Copia de seguridad', 'Guardar o restaurar vistos, favoritos y carátulas')}
     </div>
-    <h2 class="sec">Aplicación</h2>
-    <div class="group">
-      <div class="row"><div>Versión ${version ? esc(version) : ''}<small id="update-result">Busca si hay una versión nueva</small></div>
-        <button class="btn ghost" id="update-check">Buscar</button></div>
-    </div></main>`;
+    </main>`;
 }
 
 export function updateResultHtml(res) {
@@ -514,7 +514,7 @@ const TYPE_LABELS = { movie: 'Película', series: 'Serie', anime: 'Anime', game:
 
 export function searchView(st = {}) {
   const types = [['all', 'Todo'], ['movie', 'Películas'], ['series', 'Series'], ['anime', 'Animes'], ['game', 'Juegos']];
-  return `${bar({ title: 'Buscar en internet', back: '#/' })}<main>
+  return `${bar({ title: 'Buscar en internet', back: '#/', settings: true })}<main>
     <form class="search" id="oform" role="search"><input id="oq" type="search" inputmode="search" enterkeyhint="search" autocomplete="off"
       placeholder="Película, serie, anime o juego" aria-label="Buscar en internet" value="${esc(st.q ?? '')}"></form>
     <div class="filters">${types.map(([v, l]) => `<button class="chip${(st.type ?? 'all') === v ? ' on' : ''}" data-otype="${v}">${l}</button>`).join('')}</div>
@@ -562,7 +562,7 @@ export function followingView(list, fmt) {
       <div class="ctext"><b>${esc(f.title)}</b><small>${esc(meta)}</small></div>
       ${heartBtn(f.key, true)}</div>`;
   }).join('');
-  return `${bar({ title: 'Siguiendo', back: '#/' })}<main>
+  return `${bar({ title: 'Siguiendo', back: '#/', settings: true })}<main>
     <p class="lede">Te aviso cuando se confirme la fecha de estreno de una película (en cines o en digital) y cuando salga la temporada nueva de una serie.</p>
     ${rows || '<p class="empty">Todavía no sigues nada. Toca ♡ en un estreno o en el buscador.</p>'}</main>`;
 }
@@ -581,7 +581,8 @@ export function estrenosRowHtml(list, label, href = '#/estrenos') {
 }
 
 // Barra de abajo: las cinco secciones principales.
-export const TABS = [['#/', 'Inicio', 'home'], ['#/buscar', 'Buscar', 'search'], ['#/estrenos', 'Estrenos', 'star'], ['#/por-descargar', 'Por descargar', 'clock'], ['#/ajustes', 'Ajustes', 'gear']];
+// Ajustes ya no va en la barra: es el engranaje de arriba a la derecha en estas cinco pantallas.
+export const TABS = [['#/', 'Inicio', 'home'], ['#/estrenos', 'Estrenos', 'star'], ['#/siguiendo', 'Siguiendo', 'heart'], ['#/por-descargar', 'Por descargar', 'clock'], ['#/buscar', 'Buscar', 'search']];
 export function tabbarHtml(active, wantedCount = 0) {
   return `<div class="dockpill"><span class="pill-ind" id="pill-ind"></span>${TABS.map(([href, label, ic]) => `<a href="${href}" class="tbi${href === active ? ' on' : ''}" id="tab-${ic}"${href === active ? ' aria-current="page"' : ''} aria-label="${label}">
     <span class="tico">${icon(ic)}${ic === 'clock' && wantedCount ? `<i class="tdot">${wantedCount > 99 ? '99+' : wantedCount}</i>` : ''}</span><span class="tlbl">${label}</span></a>`).join('')}</div>`;
@@ -594,7 +595,7 @@ export const heartBtn = (key, on, attr = 'data-follow') => `<button class="heart
 export const ESTRENO_TABS = [['todo', 'Todo'], ['series', 'Series'], ['peliculas', 'Películas'], ['cines', 'Cines'], ['juegos', 'Juegos']];
 export function estrenosView(st, label, platformNames) {
   const [mes, , anio] = label.split(' ');
-  return `${bar({ title: 'Estrenos', back: '#/' })}<main>
+  return `${bar({ title: 'Estrenos', back: '#/', settings: true })}<main>
     <div class="monthnav">
       <button class="icon-btn" data-month="0" aria-label="Mes actual"${st.off === 0 ? ' disabled' : ''}>${icon('back')}</button>
       <div><b>${esc(mes[0].toUpperCase() + mes.slice(1))}</b><small>${esc(anio)}</small></div>
@@ -710,6 +711,6 @@ export function wantedView(groups, releaseLine) {
           ${releaseLine(it) ? `<small class="rel">${releaseLine(it)}</small>` : ''}</div></div>`;
     }).join('')}`).join('')
     : '<p class="empty">Nada por descargar. Usa «Buscar en internet» para añadir títulos.</p>';
-  return `${bar({ title: 'Por descargar', back: '#/' })}<main>
+  return `${bar({ title: 'Por descargar', back: '#/', settings: true })}<main>
     <p><a class="btn ghost" href="#/buscar">Buscar en internet</a></p>${body}</main>`;
 }

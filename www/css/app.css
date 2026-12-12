@@ -416,3 +416,7 @@ html,body{background:var(--bg);overflow-x:clip}
 .estsheet .esthead .poster img+.init{display:none}
 .crow.tap{cursor:pointer}
 .estsheet .esthead small.have{color:var(--acc);font-weight:600}
+/* Ajustes: engranaje arriba a la derecha (Inicio y las pantallas de la barra) */
+.hometitle{position:relative}
+.gearbtn{position:absolute;right:12px;top:28px}
+.bar h1+.icon-btn{margin-left:auto}
